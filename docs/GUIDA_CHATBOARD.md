@@ -101,7 +101,7 @@ Per sicurezza il nuovo dispositivo confronta ciò che ha ricevuto con una second
 
 ## Chi può stare nella board
 
-Ogni board ha un **proprietario** che fa entrare e uscire le persone, e può nominare un vice. Quando una persona esce, i suoi messaggi già visti restano. Quelli che arrivano dopo finiscono "in sospeso" finché un membro non li conferma.
+Ogni board ha un **proprietario** che fa entrare e uscire le persone. La possibilità di nominare un vice arriverà dopo la prima versione. Quando una persona esce, i suoi messaggi già visti restano. Quelli che arrivano dopo finiscono "in sospeso" finché un membro non li conferma.
 
 ## Cosa succede se…
 

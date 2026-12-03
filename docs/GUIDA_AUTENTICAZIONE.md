@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dai quattro giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
+> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dai sette giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
 
 ## L'idea in una frase
 
@@ -75,12 +75,14 @@ Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare
 
 | Cosa succede | Cosa fai | Cosa succede ai dati |
 | --- | --- | --- |
-| Perdi o ti rubano un telefono | Lo blocchi da un altro tuo dispositivo | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
+| Perdi o ti rubano un telefono | Lo blocchi da un tuo dispositivo principale, oppure con le 24 parole | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
 | Perdi tutti i dispositivi | Installi l'app e inserisci le 24 parole | La tua identità è la stessa. Lo storico lo recuperi dagli altri membri |
 | Perdi i dispositivi e anche le 24 parole | Crei una nuova identità. Il proprietario di ogni gruppo ricollega il tuo nome alla nuova identità | I saldi restano, perché le spese sono legate al tuo posto nel gruppo e non alla chiave |
-| Ripristini un vecchio backup del telefono | L'app si presenta come un dispositivo nuovo e lo riabbini | Nessuna perdita |
+| Ripristini un vecchio backup del telefono, o reinstalli l'app | L'app te lo segnala, chiede conferma e si presenta come un dispositivo nuovo da riabbinare | Nessuna perdita |
 
 Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un dispositivo nuovo. Un dispositivo già bloccato non può bloccarne altri.
+
+Non tutti i dispositivi possono bloccare. Quando ne aggiungi uno scegli se è **principale** (può aggiungere e bloccare altri dispositivi) o **semplice** (può solo leggere e scrivere). Così un tablet di casa rubato non può chiudere fuori il tuo telefono. Ogni persona può avere al massimo quattro dispositivi attivi.
 
 ## Cosa vede il relay
 
@@ -95,11 +97,12 @@ Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un disp
 | Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va abbinato una volta |
 | La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per i casi gravi serve ritrovare il foglio con le parole |
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
+| La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
 | Il relay conosce i membri dei gruppi | Molto più semplice, e ha retto agli attacchi | Chi gestisce il relay sa chi parla con chi, non cosa dice |
 
 ## Rischi che restano
 
-- Un ladro con il telefono **sbloccato** può bloccare gli altri tuoi dispositivi e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
+- Un ladro con un telefono principale **sbloccato** può bloccare gli altri tuoi dispositivi e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
 - Chi mette le mani sulle 24 parole diventa te. Vanno custodite come un documento.
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
 
