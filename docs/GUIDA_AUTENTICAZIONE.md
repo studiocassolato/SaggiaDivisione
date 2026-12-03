@@ -1,0 +1,109 @@
+# Come funziona l'autenticazione, spiegata semplice
+
+*Guida introduttiva · 3 dicembre 2026*
+
+> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dai quattro giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
+
+## L'idea in una frase
+
+Non esistono nome utente e password, e nessun server ha un tuo account: **sei tu a possedere una chiave segreta, e dimostri chi sei usandola**, senza mai mostrarla a nessuno.
+
+## Un paragone: il timbro personale
+
+Immagina un timbro che solo tu possiedi. Chiunque può riconoscere la tua impronta, ma nessuno può rifarla senza il timbro.
+
+- Il **timbro** è la *chiave privata*: resta sul tuo dispositivo e non esce mai.
+- Il **modello dell'impronta**, che tutti possono vedere, è la *chiave pubblica*.
+- **Timbrare un foglio** si chiama *firmare*. Chi ha il modello dell'impronta controlla che la firma sia autentica.
+
+Tutto il sistema si regge su questo: ogni cosa importante è firmata, e chiunque può controllare la firma.
+
+## I tre oggetti che devi conoscere
+
+| Oggetto | Cos'è | Dove sta |
+| --- | --- | --- |
+| **Frase di recupero** | 24 parole. È la tua chiave maestra: dimostra che sei tu anche se perdi tutto | Su carta, in un posto sicuro. Non resta sul telefono |
+| **Chiave del dispositivo** | Un timbro diverso per ogni telefono, tablet o computer | Dentro quel dispositivo, protetta dal sistema |
+| **Elenco dei tuoi dispositivi** | Un registro firmato che dice "questi dispositivi sono miei" e "questo l'ho bloccato" | Copiato in ogni gruppo di cui fai parte, così tutti possono consultarlo |
+
+Perché un timbro per dispositivo e non uno solo? Perché se ti rubano il telefono blocchi solo quel timbro, e gli altri dispositivi continuano a funzionare.
+
+## Prima installazione
+
+1. L'app crea la tua chiave maestra e ti mostra le 24 parole. Le scrivi su carta.
+2. L'app crea la chiave di questo dispositivo.
+3. La chiave maestra firma la prima riga del registro: "questo telefono è mio".
+4. La chiave maestra viene tolta dal telefono. Da qui in poi lavora solo la chiave del dispositivo.
+
+## Aggiungere un secondo dispositivo
+
+1. Il nuovo dispositivo crea la propria chiave e mostra un codice QR.
+2. Lo inquadri con il telefono già attivo.
+3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale e confermi. Serve a evitare che qualcuno ti faccia inquadrare il QR di un dispositivo suo.
+4. Il telefono firma una nuova riga del registro: "anche questo computer è mio".
+5. Gli altri tuoi dispositivi ricevono un avviso.
+
+## Come ti riconosce il relay
+
+Il relay è il server di recapito: riceve i messaggi cifrati e li tiene finché i destinatari non li scaricano. Ogni volta che ti colleghi succede questo:
+
+```mermaid
+sequenceDiagram
+    participant D as Il tuo dispositivo
+    participant R as Relay
+    D->>R: Vorrei collegarmi
+    R->>D: Firma questo numero casuale, vale per pochi secondi
+    D->>R: Ecco la firma
+    R->>R: La firma è valida? Il dispositivo è nel registro di un utente ammesso? È bloccato?
+    R->>D: Collegato
+```
+
+Il numero casuale è diverso ogni volta. Chi intercetta la risposta non può riusarla: la volta dopo il relay chiederà di firmare un numero diverso.
+
+**Il relay non riceve mai la tua chiave.** Vede solo firme.
+
+## Perché non basta fidarsi del relay
+
+Il collegamento serve solo a ricevere e spedire. La sicurezza vera sta altrove: **ogni messaggio e ogni spesa portano la firma del dispositivo che li ha creati**. Chi li riceve controlla da solo due cose:
+
+1. la firma è autentica;
+2. quel dispositivo compare nel registro del suo proprietario e non è bloccato.
+
+Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare un messaggio a tuo nome né modificarne uno.
+
+## Se qualcosa va storto
+
+| Cosa succede | Cosa fai | Cosa succede ai dati |
+| --- | --- | --- |
+| Perdi o ti rubano un telefono | Lo blocchi da un altro tuo dispositivo | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
+| Perdi tutti i dispositivi | Installi l'app e inserisci le 24 parole | La tua identità è la stessa. Lo storico lo recuperi dagli altri membri |
+| Perdi i dispositivi e anche le 24 parole | Crei una nuova identità. Il proprietario di ogni gruppo ricollega il tuo nome alla nuova identità | I saldi restano, perché le spese sono legate al tuo posto nel gruppo e non alla chiave |
+| Ripristini un vecchio backup del telefono | L'app si presenta come un dispositivo nuovo e lo riabbini | Nessuna perdita |
+
+Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un dispositivo nuovo. Un dispositivo già bloccato non può bloccarne altri.
+
+## Cosa vede il relay
+
+- **Vede:** chi fa parte di quale gruppo, quando qualcuno scrive, quanto è grande un messaggio.
+- **Non vede:** il testo dei messaggi, gli importi, i nomi dati alle spese.
+
+## Le scelte fatte, e perché
+
+| Scelta | Perché | A cosa si rinuncia |
+| --- | --- | --- |
+| Nessuna password, solo chiavi | Non c'è un archivio di password da rubare | Se perdi le 24 parole e tutti i dispositivi, nessuno può "reimpostarti" l'accesso |
+| Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va abbinato una volta |
+| La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per i casi gravi serve ritrovare il foglio con le parole |
+| Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
+| Il relay conosce i membri dei gruppi | Molto più semplice, e ha retto agli attacchi | Chi gestisce il relay sa chi parla con chi, non cosa dice |
+
+## Rischi che restano
+
+- Un ladro con il telefono **sbloccato** può bloccare gli altri tuoi dispositivi e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
+- Chi mette le mani sulle 24 parole diventa te. Vanno custodite come un documento.
+- Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
+
+## Differenze rispetto a PROTOCOL.md 0.2
+
+- La 0.2 lascia aperti formato dei certificati, recupero e revoca. Qui sono scelti.
+- La 0.2 propone una whitelist di identità per il PoC: è compatibile con quanto descritto.
