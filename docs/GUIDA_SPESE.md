@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Descrive come la futura app di divisione spese, in stile Splitwise, può funzionare sopra il protocollo. Sono proposte uscite dalla review: [PROTOCOL.md](PROTOCOL.md) 0.2 dedica alle spese solo il §15. Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md).
+> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.3 (§7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md).
 
 ## L'idea in una frase
 
@@ -78,7 +78,7 @@ Alice e Bob, entrambi offline, correggono la cena: lei scrive 96 €, lui 92 €
 
 - L'app **non sceglie di nascosto** e non usa l'orologio per decidere.
 - La spesa compare come **"in conflitto"**. Nel saldo continua a valere l'ultima versione su cui tutti erano d'accordo, cioè 90 €.
-- Un membro sceglie la versione giusta, o ne scrive una nuova. Questa scelta è a sua volta una riga firmata del registro.
+- Un membro sceglie la versione giusta, o ne scrive una nuova. Questa scelta è a sua volta una riga firmata del registro. Da quel momento il saldo non torna più alla versione vecchia, nemmeno se arriva in ritardo un'altra correzione.
 
 Così un conflitto non cambia mai i saldi in silenzio.
 
@@ -91,7 +91,7 @@ Lo stesso meccanismo protegge chi perde tutto: le spese sono legate al **posto n
 ## Quando qualcuno esce o perde il telefono
 
 - **Uscire da un gruppo non cancella debiti né crediti.** Le spese che almeno un altro membro aveva già visto prima dell'uscita restano valide, e il saldo resta.
-- **Telefono rubato.** Lo blocchi da un tuo dispositivo principale o con le 24 parole. Le spese che quel telefono manda dopo il blocco finiscono **"in sospeso"**: visibili a tutti, ma fuori dai saldi finché non le confermi da un tuo dispositivo valido.
+- **Telefono rubato.** Lo blocchi con le 24 parole o da un altro tuo dispositivo principale (vedi la guida sull'autenticazione). Le spese che quel telefono manda dopo il blocco finiscono **"in sospeso"**: visibili a tutti, ma fuori dai saldi finché non le confermi da un tuo dispositivo valido.
 - **Persona rimossa dal gruppo.** Le spese che aveva inserito offline e che nessuno aveva ancora visto finiscono "in sospeso" finché un membro del gruppo non le conferma.
 
 Perché la conferma a mano? Perché nessuna regola automatica ha retto agli attacchi: o permetteva di far sparire spese vere, o di farne comparire di false. La conferma non si può imbrogliare: chi conferma una spesa falsa avrebbe potuto inserirla lui stesso, e il suo nome resta comunque scritto accanto.
@@ -120,5 +120,10 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 
 - **L'app non verifica i pagamenti veri.** Registra dichiarazioni firmate, non bonifici.
 - **In un gruppo di due non c'è un terzo che faccia da testimone.** Se i due non sono d'accordo, il registro mostra le due versioni e chi le ha scritte, ma non può decidere chi ha ragione.
+- **Se il proprietario perde tutto, comprese le 24 parole, il gruppo va ricreato.** Vale per la prima versione, che non ha un vice.
 - **Il proprietario decide chi sta nel gruppo.** Non può cambiare i saldi né le spese altrui senza che resti scritto, ma può escludere una persona. In un gruppo di due, può anche lasciare "in sospeso" le ultime spese dell'altro che nessun terzo ha visto.
 - **Se tutti perdono tutto, lo storico è perso.** Conviene un backup, o un dispositivo sempre acceso che tenga una copia.
+
+## Per approfondire
+
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.3, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dagli otto giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
+> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.3 descrive in modo tecnico (§5, §10, §12, §13). Le regole sono uscite da una review e da otto giri di attacco su carta; vanno ancora provate con test automatici.
 
 ## L'idea in una frase
 
@@ -38,14 +38,14 @@ Perché un timbro per dispositivo e non uno solo? Perché se ti rubano il telefo
 ## Aggiungere un secondo dispositivo
 
 1. Il nuovo dispositivo crea la propria chiave e mostra un codice QR.
-2. Lo inquadri con il telefono già attivo.
+2. Lo inquadri con un tuo dispositivo principale già attivo.
 3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale e confermi. Serve a evitare che qualcuno ti faccia inquadrare il QR di un dispositivo suo.
-4. Il telefono firma una nuova riga del registro: "anche questo computer è mio".
+4. Il telefono firma una nuova riga del registro: "anche questo computer è mio", e indica se è principale o semplice.
 5. Gli altri tuoi dispositivi ricevono un avviso.
 
 ## Come ti riconosce il relay
 
-Il relay è il server di recapito: riceve i messaggi cifrati e li tiene finché i destinatari non li scaricano. Ogni volta che ti colleghi succede questo:
+Il relay è il server di recapito: riceve i messaggi cifrati e li tiene per un periodo limitato, così i destinatari possono scaricarli. È un programma che gira in un container Docker, e chiunque può ospitarne uno. Ogni volta che ti colleghi succede questo:
 
 ```mermaid
 sequenceDiagram
@@ -75,7 +75,7 @@ Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare
 
 | Cosa succede | Cosa fai | Cosa succede ai dati |
 | --- | --- | --- |
-| Perdi o ti rubano un telefono | Lo blocchi da un tuo dispositivo principale, oppure con le 24 parole | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
+| Perdi o ti rubano un telefono | Lo blocchi con le 24 parole, oppure da un dispositivo principale che non sia stato aggiunto da quel telefono | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
 | Perdi tutti i dispositivi | Installi l'app e inserisci le 24 parole | La tua identità è la stessa. Lo storico lo recuperi dagli altri membri |
 | Perdi i dispositivi e anche le 24 parole | Crei una nuova identità. Il proprietario di ogni gruppo ricollega il tuo nome alla nuova identità | I saldi restano, perché le spese sono legate al tuo posto nel gruppo e non alla chiave |
 | Ripristini un vecchio backup del telefono, o reinstalli l'app | L'app te lo segnala, chiede conferma e si presenta come un dispositivo nuovo da riabbinare | Nessuna perdita |
@@ -84,9 +84,11 @@ Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un disp
 
 Non tutti i dispositivi possono bloccare. Quando ne aggiungi uno scegli se è **principale** (può aggiungere e bloccare altri dispositivi) o **semplice** (può solo leggere e scrivere). Così un tablet di casa rubato non può chiudere fuori il tuo telefono. Ogni persona può avere al massimo quattro dispositivi attivi.
 
+C'è un'eccezione importante: **un dispositivo non può bloccare quello che lo ha aggiunto.** Se dal telefono hai aggiunto il computer e poi ti rubano il telefono, per bloccarlo servono le 24 parole. La regola esiste perché altrimenti un ladro potrebbe aggiungere un dispositivo suo e usarlo per mettere in dubbio tutta la storia del telefono rubato.
+
 ## Cosa vede il relay
 
-- **Vede:** chi fa parte di quale gruppo, quando qualcuno scrive, quanto è grande un messaggio.
+- **Vede:** chi fa parte di quale gruppo, l'elenco dei dispositivi di ciascuno, quando qualcuno scrive, quanto è grande un messaggio.
 - **Non vede:** il testo dei messaggi, gli importi, i nomi dati alle spese.
 
 ## Le scelte fatte, e perché
@@ -96,17 +98,17 @@ Non tutti i dispositivi possono bloccare. Quando ne aggiungi uno scegli se è **
 | Nessuna password, solo chiavi | Non c'è un archivio di password da rubare | Se perdi le 24 parole e tutti i dispositivi, nessuno può "reimpostarti" l'accesso |
 | Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va abbinato una volta |
 | La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per i casi gravi serve ritrovare il foglio con le parole |
+| Un dispositivo non blocca quello che lo ha aggiunto | Un ladro non può usare un dispositivo "figlio" per screditare il telefono rubato | Per bloccare il primo telefono servono le 24 parole |
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
 | La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
 | Il relay conosce i membri dei gruppi | Molto più semplice, e ha retto agli attacchi | Chi gestisce il relay sa chi parla con chi, non cosa dice |
 
 ## Rischi che restano
 
-- Un ladro con un telefono principale **sbloccato** può bloccare gli altri tuoi dispositivi e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
+- Un ladro con un telefono principale **sbloccato** può bloccare i dispositivi che quel telefono non ha come "genitore" e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
 - Chi mette le mani sulle 24 parole diventa te. Vanno custodite come un documento.
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
 
-## Differenze rispetto a PROTOCOL.md 0.2
+## Per approfondire
 
-- La 0.2 lascia aperti formato dei certificati, recupero e revoca. Qui sono scelti.
-- La 0.2 propone una whitelist di identità per il PoC: è compatibile con quanto descritto.
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.3, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

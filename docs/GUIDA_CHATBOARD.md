@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Descrive la chatboard del primo prototipo secondo le scelte uscite dalla review. Sono proposte: dove differiscono da [PROTOCOL.md](PROTOCOL.md) 0.2 è indicato in fondo. Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md).
+> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.3 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md).
 
 ## L'idea in una frase
 
@@ -50,7 +50,7 @@ sequenceDiagram
 
 1. **Scrivi.** Il messaggio viene salvato subito sul tuo dispositivo. Funziona anche senza rete.
 2. **Spedisci.** Appena c'è rete, il dispositivo manda al relay una busta chiusa che contiene l'evento.
-3. **Il relay conserva.** Tiene la busta per un periodo fissato, per esempio 90 giorni. Non la apre.
+3. **Il relay conserva.** Tiene la busta per un periodo fissato, da 7 a 90 giorni. Non la apre.
 4. **Gli altri scaricano.** Ogni dispositivo ricorda fin dove ha letto e chiede "tutto quello che viene dopo". Per questo il telefono e il computer di Bob ricevono in momenti diversi senza perdersi nulla.
 5. **Ognuno controlla.** Chi riceve verifica la firma e che l'autore faccia parte della board. Se qualcosa non torna, la riga viene scartata.
 
@@ -95,7 +95,7 @@ Ogni dispositivo pubblica ogni tanto un piccolo riepilogo: "ho tutto fino a qui"
 
 ## Un dispositivo nuovo e lo storico
 
-Un telefono appena abbinato non ha nulla. Chiede lo storico e glielo manda un altro tuo dispositivo, oppure un altro membro. Il relay da solo non basta: tiene solo le buste recenti.
+Un telefono appena abbinato non ha nulla. Lascia una richiesta sul relay e, appena si collega, gliela soddisfa un altro tuo dispositivo oppure un altro membro. Non serve essere online nello stesso momento. Il relay da solo non basta: tiene solo le buste recenti.
 
 Per sicurezza il nuovo dispositivo confronta ciò che ha ricevuto con una seconda fonte, quando esiste. Così nessuno può dargli una chat con dei pezzi mancanti senza che se ne accorga.
 
@@ -120,11 +120,10 @@ Ogni board ha un **proprietario** che fa entrare e uscire le persone. La possibi
 | --- | --- | --- |
 | Solo aggiunte, mai sovrascritture | Due copie si possono sempre riunire senza perdere nulla | Il registro cresce nel tempo |
 | Il relay conserva per un tempo fisso | Regola semplice: niente conferme per ogni messaggio e per ogni dispositivo | Chi resta offline più a lungo recupera dagli altri membri, non dal relay |
-| Un solo relay nel prototipo, fino a tre in seguito, che non si parlano | I dispositivi scrivono e leggono su tutti i relay del gruppo: nessun protocollo tra server | Un relay nuovo viene riempito dai dispositivi |
+| Un solo relay per gruppo, in un container Docker | Nessun protocollo tra server da progettare e proteggere. Chiunque può ospitare un relay | Se il relay è fermo si scrive lo stesso, ma i messaggi partono quando torna. Per cambiarlo si aggiunge quello nuovo e poi si toglie il vecchio con le 24 parole del proprietario |
 | Solo l'autore modifica ed elimina | Regola chiara e verificabile da chiunque | Nessuna moderazione nel prototipo |
 | Nessuna vittoria "per orario" | Gli orologi non sono affidabili | In caso di doppia modifica serve a volte un tocco dell'autore |
 
-## Differenze rispetto a PROTOCOL.md 0.2
+## Per approfondire
 
-- La 0.2 prevede conferme firmate per ogni dispositivo, prove di completamento, tombstone e tre relay che si sincronizzano tra loro. Qui c'è una conservazione a scadenza e nessun dialogo tra relay. La review spiega il motivo: stesso risultato pratico con molta meno complessità.
-- La 0.2 lascia aperto il codice identificativo degli eventi. Qui è l'impronta del contenuto.
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.3, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
