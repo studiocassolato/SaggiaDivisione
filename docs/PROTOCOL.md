@@ -94,7 +94,7 @@ Gli eventi firmati dalla radice non hanno `seq`/`prev`: la radice è offline e n
 
 **E4 — Fork di dispositivo.** Due eventi dello stesso dispositivo con lo stesso `prev` si conservano entrambi come eventi distinti; il dispositivo viene segnalato.
 
-**E5 — Passato causale.** Il passato causale di un evento è la chiusura transitiva su `prev ∪ deps ∪ auth ∪ refs`. **Si calcola dalle sole intestazioni.** Un payload che cita come bersaglio un hash assente da `refs` rende l'evento invalido. **Attenzione:** il passato causale è dichiarato da chi firma, e un attaccante può dichiarare di sapere meno di quanto sa. Un'omissione voluta non si distingue da una vera ignoranza; per questo nessuna regola deve premiare chi omette, e il simulatore lo verifica (§17).
+**E5 — Passato causale.** Il passato causale di un evento è la chiusura transitiva su `prev ∪ deps ∪ auth ∪ refs`. **Si calcola dalle sole intestazioni.** Un payload che cita come bersaglio un hash assente da `refs` rende quel riferimento nullo: l'evento resta nel grafo ma, per il dominio, è come se non citasse nulla (e quindi di norma non si applica, §9.1). **Attenzione:** il passato causale è dichiarato da chi firma, e un attaccante può dichiarare di sapere meno di quanto sa. Un'omissione voluta non si distingue da una vera ignoranza; per questo nessuna regola deve premiare chi omette, e il simulatore lo verifica (§17).
 
 **E6 — Sequenze e deps.** `seq` parte da 0 con `prev = null`; un evento con `seq ≠ prev.seq + 1` è invalido. Un autore deve coprire **tutte** le teste che possiede: `deps` = le teste possedute, escluso il proprio `prev`, al massimo 16. Se le teste sono più di 16, il dispositivo pubblica prima uno o più eventi vuoti di tipo `Join`, concatenati tramite `prev`, ognuno con al massimo 16 teste, finché ne restano al massimo 16 per l'evento vero. Gli eventi firmati dalla radice non hanno il tetto di 16. Solo eventi **valutati** (E7) possono comparire in `deps`, `auth`, `refs` e nei checkpoint. "Valutato" significa completo e passato per i quattro livelli, **qualunque sia l'esito**: un evento in sospeso o senza effetti è valutato e si può citare.
 
@@ -102,10 +102,13 @@ Gli eventi firmati dalla radice non hanno `seq`/`prev`: la radice è offline e n
 
 **E8 — Codifica.** Contesti e prefissi sono costanti ASCII di 16 byte, concatenate. Decoder rigido: decodifica, ricodifica canonica, confronto dei byte; ogni differenza (chiavi duplicate, interi non minimi, lunghezze indefinite, chiavi sconosciute, numeri in virgola mobile) è un rifiuto. Gli oggetti firmati che non sono eventi si firmano su `prefisso || BLAKE2b-256(prefisso || byte canonici senza il campo firma)`. Limiti: intestazione al massimo 8 KB, payload al massimo 64 KB. I vettori di test fanno parte della specifica.
 
-**E9 — Versioni e tipi sconosciuti.** Ogni tipo appartiene a una famiglia dichiarata nel codice del tipo: *struttura* (identità, registro, membership, Accept), oppure un *dominio* (chat, spese). Niente è mai scartato per questo motivo.
+**E9 — Versioni e tipi sconosciuti.** Il codice di ogni tipo dichiara la sua famiglia: *identità* (firma solo la radice dell'utente), *registro* (firma solo il proprietario), oppure *membri* (tutto il resto: contenuti di un dominio come chat o spese, e i tipi di servizio Accept, Leave, Join). Niente è mai scartato perché sconosciuto, ma **un tipo sconosciuto ha conseguenze solo se chi poteva introdurlo lo ha davvero voluto**:
 
-- `version` o `suite` sconosciute, oppure tipo sconosciuto della famiglia *struttura*: l'evento resta in attesa con l'avviso "serve aggiornare l'app", e con lui ciò che ne dipende. Qui non si può andare avanti senza capire.
-- Tipo o `schemaVersion` sconosciuti di un *dominio*, con intestazione leggibile: l'evento è **opaco**. Resta nel grafo, conta come valutato, si può citare, non blocca gli eventi che ne dipendono causalmente. In cambio il client segna quel dominio, in quel gruppo, come **"da aggiornare"**: mostra che saldi o messaggi potrebbero essere incompleti e **non firma nuovi eventi di quel dominio** finché non viene aggiornato. Un evento sconosciuto non si presume innocuo.
+- `version` o `suite` dell'intestazione sconosciute: l'evento resta in attesa ("serve aggiornare l'app") con ciò che ne dipende. Il relay accetta solo le versioni d'intestazione che conosce, quindi un membro non può usarle per bloccare gli altri.
+- Tipo sconosciuto della famiglia *identità* o *registro*, firmato da chi ne ha titolo (radice dell'utente; proprietario): resta in attesa con ciò che ne dipende. Firmato da chiunque altro: è inefficace come ogni evento di quelle famiglie firmato dalla persona sbagliata (§8.1), resta nel grafo e non ha alcuna conseguenza.
+- Tipo o `schemaVersion` sconosciuti della famiglia *membri*: l'evento è **opaco**. Resta nel grafo, conta come valutato, si può citare, non blocca nulla. Se quella coppia (tipo, `schemaVersion`) **non** è tra quelle ammesse dal registro (C6), finisce lì: è un evento non ammesso, senza altre conseguenze. Se **è** ammessa, e l'evento è efficace (non in sospeso), il client segna quel dominio in quel gruppo come **"da aggiornare"**: mostra che saldi o messaggi potrebbero essere incompleti e **non firma nuovi eventi di quel dominio** finché l'app non viene aggiornata. Per un tipo di servizio sconosciuto ma ammesso, "da aggiornare" vale per l'intero gruppo.
+
+Così solo il proprietario, ammettendo un tipo nuovo con `SetAllowedTypes`, può mettere in pausa i client vecchi; un membro qualunque, un ex membro o un dispositivo rubato non possono. Un evento opaco conta come "valido di base" (K1) e come testimone (K3) esattamente come gli altri, perché K1 guarda solo l'intestazione: client vecchi e nuovi decidono la quarantena allo stesso modo.
 
 ## 5. Identità (livello 1)
 
@@ -125,7 +128,7 @@ Ogni utente ha una **catena d'identità**: un insieme a sé (`groupId := userId`
 
 **I6 — Soppressa.**
 
-**I7 — Frontiera e insieme accettato.** Per gruppo: l'insieme accettato di un dispositivo bloccato sono i suoi eventi antenati-o-uguali all'hash di frontiera lungo la sua catena `prev` in quel gruppo. Con più blocchi dello stesso dispositivo si intersecano gli insiemi dei blocchi che citano il gruppo; se nessuno lo cita, o l'evento di frontiera non è posseduto, l'insieme è vuoto. Gli eventi di un dispositivo bloccato fuori dall'insieme accettato **restano nel grafo** (§3.1): contano come posseduti e valutati, altri eventi possono citarli in `deps` e `refs`, e un Accept può prenderli di mira. Chi li ha citati non subisce alcuna conseguenza. Quello che perdono sono gli effetti: sono in sospeso (K2a), non generano la segnalazione E4 e, se sono eventi del registro, sono inefficaci (C5) e non contano come fratelli in C3. Un blocco senza frontiera è lecito (serve quando si blocca in fretta da un dispositivo che non ha ancora lo storico): le voci si recuperano poi in blocco con `Accept(deviceId, fino a hash)` (K3).
+**I7 — Frontiera e insieme accettato.** Per gruppo: l'insieme accettato di un dispositivo bloccato sono i suoi eventi antenati-o-uguali all'hash di frontiera lungo la sua catena `prev` in quel gruppo. Con più blocchi dello stesso dispositivo si intersecano gli insiemi dei blocchi che citano il gruppo; se nessuno lo cita, o l'evento di frontiera non è posseduto, l'insieme è vuoto. Gli eventi di un dispositivo bloccato fuori dall'insieme accettato **restano nel grafo** (§3.1): contano come posseduti e valutati, altri eventi possono citarli in `deps` e `refs`, e un Accept può prenderli di mira. Chi li ha citati non subisce alcuna conseguenza. Quello che perdono sono gli effetti: i contenuti sono in sospeso (K2a), un Leave è semplicemente inefficace (M2), non generano la segnalazione E4 e, se sono eventi del registro, sono inefficaci (C5) e non contano come fratelli in C3. Un blocco senza frontiera è lecito (serve quando si blocca in fretta da un dispositivo che non ha ancora lo storico): le voci si recuperano poi in blocco con `Accept(deviceId, fino a hash)` (K3).
 
 **I8.** La chiave di cifratura è fissata nell'AddDevice per tutta la vita del dispositivo. Chi vuole una chiave nuova aggiunge un dispositivo e blocca il vecchio.
 
@@ -144,6 +147,8 @@ All'avvio, per ogni gruppo:
 | database più indietro del contatore, mancante o illeggibile | database vecchio ripristinato | **non firma nulla**, avvisa l'utente |
 | contatore mancante, o database avanti di più di 1 | anomalia | **non firma nulla**, avvisa l'utente |
 
+Quando il dispositivo entra in un gruppo (o ne crea uno) scrive nel keystore il contatore di quel gruppo con valore −1, prima di qualunque firma: "contatore mancante" indica quindi sempre un'anomalia, mai un gruppo nuovo.
+
 Seconda difesa, perché non tutte le piattaforme garantiscono che il contatore non torni indietro con un ripristino (§18): prima della prima firma dopo l'avvio, se il relay è raggiungibile, il dispositivo confronta il database con il proprio ultimo checkpoint; se il checkpoint mostra eventi propri che il database non ha, non firma. Dallo stato "non firma" si esce solo con conferma esplicita e con le 24 parole: il dispositivo ritira le chiavi e si arruola come dispositivo NUOVO; la stessa sessione blocca il vecchio. Database ripristinato senza chiavi: stessa strada; gli eventi del database si riusano dopo averli validati di nuovo.
 
 **Cosa non si promette.** Queste difese rendono un fork improbabile su un client onesto, non impossibile: database e contatore possono essere ripristinati insieme, il dispositivo può firmare offline prima di poter confrontare il checkpoint, il relay può nascondere informazioni. Un fork resta sempre **rilevabile** (E4, S5) e **rimediabile** (blocco e dispositivo nuovo).
@@ -158,9 +163,9 @@ Uno per gruppo, **lineare**.
 
 **C2 — Annotazioni fuori registro.** `AcceptControl(hash)` e `Annul(hash)` (solo radice del proprietario) non sono anelli del registro: hanno il bersaglio in `refs`, citano la testa tramite `auth`, non creano mai fork e contano ovunque si trovino. Annul prevale sempre su AcceptControl.
 
-**C3 — Fork** = due eventi del registro con lo stesso `auth`, tra quelli che C5 non ha reso inefficaci. Si valuta dopo C5, dall'inizio del registro in avanti. A ogni fork: (1) tra i figli dello stesso predecessore, è inefficace quello il cui passato causale contiene un fratello o un discendente di un fratello (l'autore conosceva l'altro ramo e ha biforcato lo stesso); (2) tra i rimanenti, uno firmato dalla radice batte quelli dei dispositivi; (3) poi vince l'eventId più basso; (4) i rami perdenti sono nulli: non hanno effetto, sono mostrati al proprietario come "da rifare", e tutti i membri sono avvisati. Eccezione: un `RemoveMember(M)` su un ramo nullo resta efficace contro M, salvo che esista un AddMember(M) efficace che ha quella rimozione nel proprio passato causale. Il punto (3) è l'unico spareggio per hash rimasto: riguarda solo due dispositivi dello stesso proprietario, e il perdente si rifà.
+**C3 — Fork** = due eventi del registro con lo stesso `auth`, tra quelli che C5 non ha reso inefficaci. Si valuta dopo C5, dall'inizio del registro in avanti. A ogni fork: (1) tra i figli dello stesso predecessore, è inefficace quello il cui passato causale contiene un fratello o un discendente di un fratello (l'autore conosceva l'altro ramo e ha biforcato lo stesso); (2) tra i rimanenti, uno firmato dalla radice batte quelli dei dispositivi; (3) poi vince l'eventId più basso; (4) i rami perdenti sono nulli: non hanno effetto, sono mostrati al proprietario come "da rifare", e tutti i membri sono avvisati. Un evento del registro il cui predecessore è nullo o inefficace è nullo anche lui: sta su un ramo "da rifare", e non viene mai riattaccato altrove. Il punto (3) è l'unico spareggio per hash rimasto: riguarda solo due dispositivi dello stesso proprietario, e il perdente si rifà.
 
-**C4.** La rimozione vince su un'aggiunta concorrente dello stesso membro; per riammettere serve un AddMember che abbia la rimozione nel passato causale.
+**C4 — Una rimozione su un ramo perdente vale comunque, ma solo per la persona.** Se un `RemoveMember(S)` finisce su un ramo nullo, il registro efficace non cambia (il posto S resta com'è), ma l'utente U che occupava S nel punto in cui i rami si separano **smette di essere membro** da quel punto (M1). Torna membro solo con un AddMember o Rebind efficace verso U che abbia quella rimozione nel proprio passato causale. Nel dubbio tra "rimosso" e "non rimosso" si chiude; e la regola agisce al livello 3, senza toccare la linearità del registro.
 
 **C5 — Cosa si può sanare e cosa no.**
 
@@ -171,28 +176,28 @@ Uno per gruppo, **lineare**.
 | Firmato da chi non è il proprietario, o da un suo dispositivo non "principale" | inefficace per sempre | il proprietario lo rifà da un dispositivo che può |
 | Firmato da un dispositivo principale del proprietario bloccato, fuori dall'insieme accettato | inefficace | `AcceptControl` della radice lo rende efficace; `Annul` lo rende non accettabile per sempre |
 
-`AcceptControl` e `Annul` valgono **solo** per l'ultima riga. Se un AddMember è inefficace, annullato o nullo, i contenuti di quel membro vanno in quarantena (K2c), non vengono cancellati.
+`AcceptControl` e `Annul` valgono **solo** per l'ultima riga. "Inefficace" in questa tabella vuol dire che l'evento **non è un anello del registro**. È diverso da un anello valido la cui azione non si può applicare (per esempio un AddMember verso un posto già occupato, C10): quello resta un anello, e la sua azione è semplicemente **senza effetto**. Se un AddMember è inefficace, annullato o nullo, i contenuti di quel membro vanno in quarantena (K2c), non vengono cancellati.
 
-**C6.** I tipi di evento ammessi si valutano nello stato di controllo indicato da `auth`.
+**C6.** `SetAllowedTypes` elenca le coppie (tipo, `schemaVersion`) ammesse nel gruppo. Se un evento è ammesso si valuta nello stato di controllo indicato dal suo `auth`.
 
-**C7.** Se `auth` punta a un evento di controllo nullo o inefficace, vale come se puntasse all'ultimo antenato efficace; se in quello stato l'autore non era membro, l'evento va in quarantena (K2c).
+**C7.** Per un evento che **non** è del registro: se `auth` punta a un evento di controllo nullo o inefficace, vale come se puntasse all'ultimo antenato efficace; se in quello stato l'autore non occupava alcun posto, l'evento va in quarantena (K2c). Per gli eventi del registro vale C3: non si riattaccano.
 
 **C8 — Relay.** `SetRelays` elenca al massimo 2 relay e deve condividerne almeno uno con l'elenco in vigore al predecessore. Un SetRelays che toglie un relay è efficace solo se firmato dalla radice del proprietario.
 
 **C9.** Il proprietario non può uscire né essere rimosso, e il suo posto non può essere ricollegato.
 
-**C10 — Posti e Rebind.** Ogni membro ha un `memberId` (il posto nel gruppo), casuale. **Un posto, una volta creato da un AddMember efficace, esiste per sempre**: può avere un titolare, oppure nessuno (persona senza app, membro uscito o rimosso). La storia di un posto è la sequenza, lungo il registro efficace, degli utenti a cui è stato collegato. Poiché il registro efficace è lineare, in ogni suo punto ogni posto ha al più un titolare e ogni utente occupa al più un posto.
+**C10 — Posti e Rebind.** Ogni membro ha un `memberId` (il posto nel gruppo), casuale. **Un posto creato da un AddMember efficace non viene mai tolto**: può avere un titolare, oppure nessuno (persona senza app, membro rimosso). **Chi è il titolare di un posto lo dice solo il registro**: un Leave chiude la membership di chi esce (livello 3) ma non libera il posto; per liberarlo serve un RemoveMember, che il client del proprietario propone appena vede il Leave. La storia di un posto è la sequenza, lungo il registro efficace, degli utenti a cui è stato collegato. Poiché il registro efficace è lineare, in ogni suo punto ogni posto ha al più un titolare e ogni utente occupa al più un posto.
 
-- `AddMember(memberId, U)`: se il posto non esiste lo crea; se esiste ed è senza titolare vi riammette U (con la condizione di C4); se ha un titolare è inefficace. È inefficace anche se U occupa già un altro posto.
+- `AddMember(memberId, U)`: se il posto non esiste lo crea; se esiste ed è senza titolare lo assegna a U; se ha un titolare è senza effetto. È senza effetto anche se U occupa già un altro posto.
 - `RemoveMember(memberId)` toglie il titolare, non il posto né il suo saldo.
-- `Rebind(memberId → U2)` è efficace solo se U2 non occupa già un altro posto del gruppo e il posto non è quello del proprietario. Da quel punto del registro il titolare è U2; il titolare precedente U1, se c'era, smette di essere membro come per una rimozione (i suoi eventi successivi seguono K2b).
+- `Rebind(memberId → U2)` ha effetto solo se U2 non occupa già un altro posto del gruppo e il posto non è quello del proprietario. Da quel punto del registro il titolare è U2; il titolare precedente U1, se c'era, smette di essere membro come per una rimozione (i suoi eventi successivi seguono K2b).
 - Due Rebind concorrenti sono un fork del registro: decide C3, non servono regole in più.
 - **Nella prima versione un Rebind non si annulla.** La 0.4 prevedeva `UndoRebind`, firmato da chi era stato sostituito; è stato tolto perché riscriveva la storia all'indietro e poteva lasciare lo stesso utente su due posti. Chi viene sostituito a torto ha gli stessi rimedi di chi viene rimosso a torto: le sue voci successive restano visibili, in sospeso, e il proprietario può ricollegare di nuovo il posto. Il proprietario può comunque escludere chiunque: è un limite dichiarato del modello a proprietario unico.
 - Un evento di contenuto è attribuito al posto che il suo autore occupava nello stato di controllo efficace indicato da `auth` (dopo C7). Il `memberId` non cambia mai: per questo debiti e crediti sopravvivono al cambio di identità.
 
 ## 7. Membership (livello 3)
 
-**M1.** La membership di un utente è un insieme di intervalli: ognuno comincia a un AddMember o Rebind efficace verso quell'utente e finisce alla prima rimozione efficace (compresa l'eccezione di C3), al primo Rebind efficace che lo sostituisce, o al primo Leave efficace. Uscita e rimozione non cancellano debiti né crediti.
+**M1.** La membership di un utente è un insieme di intervalli: ognuno comincia a un AddMember o Rebind efficace verso quell'utente e finisce al primo di questi eventi: una rimozione efficace del suo posto; un Rebind efficace che lo sostituisce; un suo Leave efficace; una rimozione su ramo nullo che lo riguarda (C4), che lo chiude nel punto in cui i rami si separano. "Primo" si intende lungo il registro efficace: ogni evento di chiusura ha un punto preciso del registro (la propria posizione, oppure l'`auth` per Leave e C4), e a parità di punto l'intervallo è chiuso. Uscita e rimozione non cancellano debiti né crediti.
 
 **M2 — Leave.** È un evento di livello 3, non di contenuto. È efficace se: firma valida; dispositivo valido e (non bloccato, oppure il Leave è nell'insieme accettato); autore membro nello stato di controllo del proprio `auth`; autore diverso dal proprietario. Chiude l'intervallo individuato da `auth`. Non va mai in quarantena e non è mai bersaglio di un Accept.
 
@@ -200,7 +205,7 @@ Uno per gruppo, **lineare**.
 
 ## 8. Contenuti e quarantena (livello 4)
 
-**K1 — Validità di base.** Firma valida; dispositivo valido nella catena d'identità dell'autore (se l'AddDevice non è ancora posseduto l'evento resta in attesa); tipo ammesso (C6); `groupId` firmato uguale al gruppo di ricezione; un AddMember o Rebind verso l'autore nel passato causale (altrimenti l'evento è invalido e mostrato come "da un non membro").
+**K1 — Validità di base. Si decide guardando solo l'intestazione.** Firma valida; dispositivo valido nella catena d'identità dell'autore (se l'AddDevice non è ancora posseduto l'evento resta in attesa); coppia (tipo, `schemaVersion`) ammessa (C6); `groupId` firmato uguale al gruppo di ricezione; un AddMember o Rebind verso l'autore nel passato causale (altrimenti l'evento è invalido e mostrato come "da un non membro"). I controlli sul contenuto (quote che sommano al totale, posti nominati, riferimenti) non fanno parte di K1: decidono solo se l'evento si **applica** (§9).
 
 **K2 — Motivi di quarantena** (evento visibile, conservato, fuori dai saldi):
 
@@ -210,23 +215,23 @@ Uno per gruppo, **lineare**.
 
 **K3 — Rilasci. Ogni motivo si rilascia per conto suo.** Un evento esce dalla quarantena solo quando **tutti** i motivi che lo riguardano sono rilasciati.
 
-- *Il motivo (a)* si rilascia con `Accept(eventHash)` oppure `Accept(deviceId, fino a hash lungo prev)` firmato da un altro dispositivo valido non bloccato **dello stesso utente**, o dalla sua radice. È una questione tra l'utente e i propri dispositivi.
+- *Il motivo (a)* si rilascia con `Accept(eventHash)` oppure `Accept(deviceId, fino a hash lungo prev)` firmato da un altro dispositivo valido **dello stesso utente** (non bloccato, oppure bloccato ma con l'Accept dentro il proprio insieme accettato), o dalla sua radice. È una questione tra l'utente e i propri dispositivi. Così bloccare in seguito il dispositivo che aveva confermato non disfa le conferme che la sua frontiera copre.
 - *I motivi (b) e (c)* si rilasciano con un `Accept` firmato da **un utente diverso** dall'autore del bersaglio, purché l'Accept sia valido di base e non in quarantena in quell'iterazione. È una questione tra l'autore e il gruppo.
 - *Testimone* (solo per b): l'evento è nel passato causale di un evento E di un ALTRO utente, tale che E sia valido di base, non in quarantena in quell'iterazione, e R non sia nel passato causale di E.
 
 Un Accept dello stesso utente non tocca (b) e (c); un Accept di un altro utente non tocca (a). Così nessuna conferma aggira una restrizione di natura diversa.
 
-**Un Accept toglie il dubbio, non crea posti.** Un evento rilasciato si applica solo se tutti i posti che nomina (chi ha pagato, le quote, le parti di un pagamento) esistono nel registro efficace. Se ne manca uno l'evento è **non applicabile**: visibile, fuori dai saldi, con il motivo. Si rimedia in due modi: il proprietario crea quel posto con un AddMember che usa lo stesso `memberId`, oppure qualcuno riscrive la voce. Per l'autore vale lo stesso principio: se nello stato efficace non occupa alcun posto, l'evento rilasciato vale come contenuto garantito da chi l'ha confermato, ma l'autore non può esercitare ruoli legati a un posto (per esempio confermare un pagamento come "chi riceve").
+**Un Accept toglie il dubbio, non crea posti.** Rilasciare un evento non basta a farlo entrare nei conti: deve anche essere applicabile (§9.1), cioè nominare solo posti che esistono. E se l'autore, nello stato efficace, non occupa alcun posto, l'evento rilasciato vale come contenuto garantito da chi l'ha confermato, ma l'autore non può esercitare ruoli legati a un posto (per esempio confermare un pagamento come "chi riceve").
 
 **K4 — Punto fisso.** Si parte con tutti i motivi attivi e si applicano i rilasci finché nulla cambia (minimo punto fisso; monotono perché i livelli 1–3 sono già fissati e i rilasci possono solo togliere motivi).
 
-**K5.** Niente viene cancellato automaticamente. Un riferimento di dominio a un evento in quarantena, non applicabile, opaco o in attesa (per esempio la modifica di una spesa in sospeso) è mostrato come orfano e non applicato. Questo vale solo per i riferimenti di dominio (`refs` verso versioni e registrazioni): la semplice dipendenza causale (`deps`, `prev`) da un evento in sospeso non ha alcuna conseguenza.
+**K5.** Niente viene cancellato automaticamente. Un riferimento di dominio a un evento escluso (in quarantena, non applicabile, opaco o in attesa; per esempio la modifica di una spesa in sospeso) è mostrato come orfano e non applicato. Questo vale solo per i riferimenti di dominio (`refs` verso versioni e registrazioni): la semplice dipendenza causale (`deps`, `prev`) da un evento in sospeso non ha alcuna conseguenza.
 
 **Perché la conferma a mano regge:** chi conferma una voce falsa avrebbe potuto inserirla lui stesso, e la sua firma resta accanto.
 
 ### 8.1. Chi può firmare cosa
 
-Un evento firmato da chi non compare nella colonna giusta è inefficace (registro) o invalido (tutto il resto), e nessuna conferma lo sana.
+Un evento firmato da chi non compare nella colonna giusta è inefficace (registro) o invalido (tutto il resto), e nessuna conferma lo sana. La tabella dice **chi ha titolo a firmare**; se poi quell'evento produce effetti lo decidono blocchi e membership (I7, K2), che mettono in sospeso senza invalidare.
 
 | Tipo | Dispositivo | Radice |
 |---|---|---|
@@ -234,10 +239,10 @@ Un evento firmato da chi non compare nella colonna giusta è inefficace (registr
 | CreateGroup, AddMember, RemoveMember, SetAllowedTypes, Rebind, SetRelays che aggiunge | dispositivo principale del proprietario | radice del proprietario |
 | SetRelays che toglie un relay | mai | radice del proprietario |
 | AcceptControl, Annul | mai | radice del proprietario |
-| Leave | dispositivo del membro che esce | mai |
-| Accept per il motivo (a) | altro dispositivo valido non bloccato dello stesso utente | radice dello stesso utente |
-| Accept per i motivi (b), (c) | dispositivo di un altro membro | mai |
-| Contenuti (messaggi, spese, pagamenti, Join) | dispositivo di un membro | mai |
+| Leave | dispositivo valido dell'utente che esce | mai |
+| Accept per il motivo (a) | altro dispositivo valido dello stesso utente | radice dello stesso utente |
+| Accept per i motivi (b), (c) | dispositivo valido di un utente diverso dall'autore, con un AddMember o Rebind verso di lui nel passato causale (K1) | mai |
+| Contenuti (messaggi, spese, pagamenti) e Join | dispositivo valido di un utente con un AddMember o Rebind verso di lui nel passato causale (K1) | mai |
 
 La radice firma solo ciò che è in tabella: non scrive messaggi né spese.
 
@@ -245,7 +250,7 @@ La radice firma solo ciò che è in tabella: non scrive messaggi né spese.
 
 ### 9.1. Versioni: una sola regola per spese e messaggi
 
-Un oggetto modificabile (spesa, messaggio) è un grafo di **versioni**. La prima versione è l'evento di creazione. Ogni versione successiva cita in `refs` una o più **versioni madri** dello stesso oggetto: quelle che sostituisce. Una versione che cita più madri è ciò che la 0.3 chiamava Resolution: non serve un tipo a parte. Si considerano solo le versioni valide di base e non in quarantena, le cui madri lo sono a loro volta (K5).
+Un oggetto modificabile (spesa, messaggio) è un grafo di **versioni**. La prima versione è l'evento di creazione. Ogni versione successiva cita in `refs` una o più **versioni madri** dello stesso oggetto: quelle che sostituisce. Una versione che cita più madri è ciò che la 0.3 chiamava Resolution: non serve un tipo a parte. **Quali versioni contano.** Una versione è *esclusa* se: non è valida di base; è in quarantena; è opaca (E9); il suo contenuto non rispetta lo schema (per esempio quote che non sommano al totale); nomina un posto che non esiste nel registro efficace (**non applicabile**); oppure una delle sue madri è esclusa (orfana, K5). Vale per ogni versione, rilasciata o no. Le versioni escluse restano visibili con il motivo, ma per il calcolo che segue è come se non ci fossero: non sono teste e non sostituiscono nulla. Una versione non applicabile si rimedia in due modi: il proprietario crea il posto mancante con un AddMember che usa quel `memberId`, oppure qualcuno scrive una versione nuova che cita come madri **le madri** della versione esclusa, non lei.
 
 - **Teste** = versioni che nessun'altra versione sostituisce.
 - **Una sola testa:** è la versione in vigore.
@@ -281,7 +286,9 @@ Nessun doppione viene mai fuso in automatico: due pagamenti veri possono essere 
 
 **Un collegamento sbagliato non si scioglie.** Se tre registrazioni sono state collegate per errore ma i pagamenti veri erano due, l'unica strada è annullare (il che azzera tutto il pagamento logico) e registrare di nuovo i pagamenti veri. È voluto: una sola procedura di rimedio, tutta tracciata.
 
-**Posti senza utente (M3).** Se chi riceve è un posto senza titolare *nello stato di controllo indicato dall'`auth` della registrazione*, il pagamento conta appena registrato. Un Rebind successivo non cambia il passato: quel pagamento continua a contare e il nuovo titolare non deve confermarlo. Chi può annullare si decide invece nello stato indicato dall'`auth` dell'annullamento: se il posto ha un titolare, le due parti; se non ne ha, qualunque membro.
+**Chi è "chi riceve" e chi sono "le parti".** Si guarda il registro efficace nel punto indicato dall'`auth` dell'evento che agisce (la conferma, l'annullamento): conta chi occupa il posto in quel punto. Chi agisce con un `auth` vecchio dopo essere stato sostituito o rimosso ricade già in K2(b).
+
+**Posti senza titolare (M3).** Finché un posto non ha titolare, nessuno può confermare per lui: un pagamento verso quel posto conta appena registrato, e qualunque membro può annullare un pagamento che lo riguarda. Questo potere "di chiunque" vale però **solo per ciò che il posto ha visto prima di ricevere un titolare**. Con precisione: se nel registro efficace esiste un evento F (AddMember o Rebind) che assegna il posto a qualcuno, una registrazione o un annullamento fatti con il potere "di chiunque" valgono solo se stanno nel passato causale di F. Se non ci stanno servono le regole normali: la registrazione va confermata dal titolare, l'annullamento è senza effetto se non lo firma una delle parti. Così non serve a nulla fingere di non sapere che il posto ha ormai un titolare, e ciò che contava prima dell'arrivo del titolare continua a contare: lui non deve riconfermare il passato.
 
 L'invariante "la somma dei saldi è zero" non basta a scoprire un doppione; per questo il simulatore verifica a parte che ogni pagamento logico conti al più una volta (§17).
 
@@ -311,11 +318,11 @@ Quando sarà attivata, la cancellazione fisica dovrà rispettare almeno questo: 
 - **Scheda del gruppo**, depositata una volta sola insieme alla prima lista: `userId` del creatore e sale. Chiunque ricalcola `groupId = BLAKE2b-256(contesto || userId || sale)` e verifica così chi è il proprietario, senza bisogno di storia.
 - **Lista d'accesso** = userId dei membri + contatore. Firma anche `groupId`, identità del relay, hash della lista precedente e **l'hash dell'evento del registro da cui è stata ricavata** (opaco per il relay, verificabile dai membri).
 
-**La lista è un permesso di trasporto, non un'autorità.** Dice al relay a chi consegnare; non dice a nessuno chi è membro. Chi è membro lo decide solo il registro che ogni client valuta da sé, e un client **non crea mai wrap né manda storico** a dispositivi di utenti che secondo il proprio registro non sono membri, qualunque cosa dica la lista.
+**La lista è un permesso di trasporto, non un'autorità.** Dice al relay a chi consegnare; non dice a nessuno chi è membro. Chi è membro lo decide solo il registro che ogni client valuta da sé, e un client **non cifra mai eventi né manda storico** a dispositivi di utenti che secondo il proprio registro non sono membri, qualunque cosa dica la lista. Unica eccezione, il checkpoint di un dispositivo che non ha ancora alcun registro (S7): non contiene eventi, e viene cifrato per gli utenti della lista.
 
-Una nuova lista è accettata solo se firmata da un dispositivo valido non bloccato "principale" del proprietario con contatore esattamente precedente + 1, oppure dalla radice del proprietario con un contatore più alto. Una lista firmata dalla radice si sostituisce solo con una della radice più alta o con una di dispositivo che ne cita l'hash. A ogni sincronizzazione i client confrontano la lista con il registro di controllo. Segnalano ai membri, senza cambiare il proprio comportamento, quando: la lista non coincide con i membri nel punto del registro che dichiara; quel punto sta su un ramo nullo o inefficace; il contatore è più basso dell'ultimo già visto (relay tornato indietro). In tutti questi casi il client del proprietario ripubblica la lista corretta appena si collega. Finché non lo fa, il danno possibile è di trasporto: un membro legittimo che non riesce a collegarsi, o un ex membro che riceve buste che non può aprire, perché i wrap seguono il registro e non la lista.
+Una nuova lista è accettata solo se firmata da un dispositivo valido non bloccato "principale" del proprietario con un contatore più alto e l'hash della lista che il relay ha in quel momento, oppure dalla radice del proprietario con un contatore più alto. Una lista firmata dalla radice si sostituisce solo con una della radice più alta o con una di dispositivo che ne cita l'hash. A ogni sincronizzazione i client confrontano la lista con il registro di controllo. Segnalano ai membri, senza cambiare il proprio comportamento, quando: la lista non coincide con i membri nel punto del registro che dichiara; quel punto sta su un ramo nullo o inefficace; il contatore è più basso dell'ultimo già visto (relay tornato indietro). In tutti questi casi il client del proprietario ripubblica la lista corretta appena si collega. Finché non lo fa, il danno possibile è di trasporto: un membro legittimo che non riesce a collegarsi, o un ex membro che riceve buste che non può aprire, perché i wrap seguono il registro e non la lista.
 
-**S2 — Registro delle buste.** Per gruppo, append-only, fino a una scadenza firmata dal mittente (minimo 7 giorni, massimo 90; **predefinita 90**), con offset locali e un "epoch id" casuale. Il client che legge invia (epoch id, offset, hash della busta a quell'offset); il relay conserva l'hash originale di ogni offset della epoch corrente, anche dopo la scadenza; se non coincide risponde "reset" e il client rilegge da zero deduplicando per eventId. Per non crescere all'infinito il relay può aprire una **nuova epoch** scartando gli hash delle buste scadute: per i client è un normale "reset". Quote per dispositivo autenticato e per gruppo; il mittente dichiarato nella busta deve coincidere con il dispositivo autenticato; buste identiche si salvano una volta.
+**S2 — Registro delle buste.** Per gruppo, append-only, fino a una scadenza firmata dal mittente (minimo 7 giorni, massimo 90; **predefinita 90**), con offset locali e un "epoch id" casuale. Il client che legge invia (epoch id, offset, hash della busta a quell'offset); il relay conserva l'hash originale di ogni offset della epoch corrente, anche dopo la scadenza; se non coincide risponde "reset" e il client rilegge da zero deduplicando per eventId. Per non crescere all'infinito il relay può aprire una **nuova epoch** scartando gli hash delle buste scadute: per i client è un normale "reset". Quote per dispositivo autenticato e per utente; il mittente dichiarato nella busta deve coincidere con il dispositivo autenticato; buste identiche si salvano una volta.
 
 **S3 — Busta.** Intestazione (versione, suite, tag del gruppo, scadenza, dispositivo mittente) + testo cifrato + al massimo 64 wrap, il tutto coperto dalla firma del mittente. Testo cifrato = l'evento completo firmato dall'autore, sotto XChaCha20-Poly1305 con chiave casuale di 32 byte e nonce di 24 byte nuovi per ogni busta, intestazione come dato associato. Ogni wrap = quella chiave sigillata con `crypto_box_seal` per la chiave X25519 di un dispositivo destinatario; nessun identificativo di destinatario, ordine mescolato. I wrap vanno **sempre a tutti** i dispositivi attivi dei membri attuali. Oltre 64 destinatari si pubblicano più buste con lo stesso evento (20 utenti × 4 dispositivi = 80: al massimo due). Non ci sono chiavi di gruppo.
 
@@ -323,27 +330,29 @@ Una nuova lista è accettata solo se firmata da un dispositivo valido non blocca
 
 **S5 — Checkpoint.** Uno per dispositivo per gruppo sul relay, sostituito e non accodato, firmato, cifrato per tutti i dispositivi attivi, con contatore crescente e scadenza di 90 giorni. È un oggetto di trasporto, non un evento del gruppo: un dispositivo attivo può pubblicarlo, anche vuoto, prima di aver validato alcunché (S7). Quando cambia l'insieme dei dispositivi attivi, ogni dispositivo ricifra e ripubblica il proprio checkpoint alla prima connessione, così i nuovi arrivati possono leggerlo. Contenuto:
 
-- per ogni dispositivo autore, **l'insieme delle teste** della sua catena `prev` che la replica possiede in modo contiguo e ha valutato: di norma una, più d'una se quel dispositivo ha un fork (E4);
-- l'elenco esplicito degli eventId degli eventi firmati da radici che la replica possiede per quel gruppo (non hanno catena; sono pochi).
+- per ogni dispositivo autore, **l'insieme delle teste** della sua catena `prev` che la replica possiede in modo contiguo (intestazione e parte fissa) e ha valutato: di norma una, più d'una se quel dispositivo ha un fork (E4);
+- l'elenco degli eventId che la replica possiede **senza la parte cancellabile**, pur avendone una dichiarata (`erasableHash` presente, byte assenti);
+- l'elenco esplicito degli eventId degli eventi firmati da radici che la replica possiede per quel gruppo (non hanno catena; sono pochi);
+- per ogni membro, l'elenco degli eventId della sua catena d'identità che la replica possiede.
 
-**"Possedere" qui vuol dire avere tutto l'evento**: intestazione, parte fissa e parte cancellabile. Un evento di cui manca la parte cancellabile interrompe la contiguità: la replica non elenca come testa né lui né i suoi successori. Così un checkpoint non può far credere al mittente che un testo sia al sicuro quando chi lo dichiara ha solo l'intestazione.
+**Un checkpoint copre un evento se** l'evento è una delle teste elencate o un loro antenato lungo `prev` (oppure, per un evento radice, è nell'elenco) **e non compare tra quelli posseduti senza contenuto**. Conta l'hash, non il numero di sequenza. Così un checkpoint non fa credere al mittente che un testo sia al sicuro quando chi lo dichiara ha solo l'intestazione; e un autore che non pubblica mai il contenuto di un suo evento non blocca la sincronizzazione di nessuno: quell'evento resta "contenuto mancante" per tutti, e nessuno ha nulla da rispedire.
 
-**Un checkpoint copre un evento se l'evento è una delle teste elencate o un loro antenato lungo `prev`**, oppure, per un evento radice, se è nell'elenco: conta l'hash, non il numero di sequenza. Due repliche che possiedono rami diversi di un fork pubblicano teste diverse e se ne accorgono. Un checkpoint con contatore non superiore all'ultimo visto si ignora. Un checkpoint è una dichiarazione firmata: prova che il dispositivo aveva l'evento in quel momento, non che lo conserverà.
+**Identità.** L'elenco delle catene d'identità serve a non dipendere dal relay per sapere di un blocco: se una replica vede che a un altro membro, o al relay, manca un evento d'identità che lei possiede (per esempio un BlockDevice che il relay ha "perso"), lo rideposita sul relay (S0) e lo manda nella casella di chi non lo ha. Due repliche che possiedono rami diversi di un fork pubblicano teste diverse e se ne accorgono. Un checkpoint con contatore non superiore all'ultimo visto si ignora. Un checkpoint è una dichiarazione firmata: prova che il dispositivo aveva l'evento in quel momento, non che lo conserverà.
 
 Usi: stati di consegna (S6); etichetta "attivo" (solo interfaccia); scoprire lacune. Chi riceve una busta valida in cui nessun wrap si apre non pubblica nulla: rilegge i checkpoint altrui e chiede una risincronizzazione solo se mostrano un evento che non possiede. Chi vede dai checkpoint che a un dispositivo mancano eventi li manda alla sua casella, con il ritardo casuale di S7.
 
 **S6 — Outbox e stati di consegna.** L'evento e la consegna pendente si scrivono nella stessa transazione locale. Per ogni evento proprio l'app mostra tre informazioni distinte, tutte basate su **prove positive** (checkpoint che coprono l'evento), mai sull'assenza di notizie:
 
 1. **Salvato qui:** sempre vero dopo la scrittura locale.
-2. **Replicato:** almeno un dispositivo di un altro utente lo copre nel proprio checkpoint (gruppo con un solo utente: un altro proprio dispositivo). Da qui l'evento sopravvive alla perdita di questo dispositivo, e l'outbox si chiude. Prima, l'evento viene ripubblicato prima della scadenza.
+2. **Replicato:** lo copre il checkpoint di almeno un dispositivo attivo di un altro membro attuale (gruppo con un solo utente: un altro proprio dispositivo attivo). Da qui l'evento sopravvive alla perdita di questo dispositivo. L'outbox però resta aperta, e l'evento viene ripubblicato prima della scadenza, finché esiste almeno un dispositivo "in attesa" (punto 3): si chiude quando non ce ne sono più.
 3. **Distribuzione:** un conteggio, non un sì o no. Sui dispositivi attivi dei membri attuali, escluso il proprio: quanti lo hanno (**raggiunti**), quanti hanno un checkpoint valido che non lo copre ancora (**in attesa**), quanti non hanno alcun checkpoint valido (**inattivi**). Per esempio "3 su 5: 3 raggiunti, 1 in attesa, 1 inattivo". L'app scrive "consegnato a tutti" solo se i raggiunti sono tutti e sono almeno uno: con zero dispositivi raggiunti non si dichiara mai una consegna.
 
 Questi stati **non sono una scala che si sale soltanto**: un dispositivo nuovo, un rientro, un checkpoint che scade o un blocco cambiano l'insieme dei destinatari, e il conteggio può scendere. Nessuno stato significa "letto da una persona". La conservazione sul relay resta a scadenza, non "fino a conferma di tutti": un dispositivo che rientra dopo la scadenza della busta riceve gli eventi mancanti dagli altri (S5, S7), purché esista ancora una replica che li ha.
 
 **S7 — Storico per dispositivi nuovi o rientranti.**
 
-- **La richiesta è il checkpoint.** Un dispositivo a cui manca lo storico pubblica il proprio checkpoint (S5), anche vuoto. Può farlo appena il relay lo ammette, cioè appena il suo AddDevice è sul relay e il suo utente è nella lista d'accesso: non deve prima aver ricevuto o validato nulla, e non firma alcun evento del gruppo. La richiesta resta sul relay finché non viene sostituita o scade (90 giorni), quindi chi risponde può collegarsi anche giorni dopo, senza mai essere online insieme a chi chiede.
-- **Chi risponde.** Qualunque dispositivo di un membro che, secondo il **proprio** registro, riconosce il richiedente come dispositivo valido di un membro attuale. Risponde nella **casella** del richiedente (una per dispositivo sul relay, scrivibile solo dai co-membri) con buste cifrate per lui che contengono gli eventi originali firmati, identità e registro di controllo per primi. Aspetta un ritardo casuale (0–30 s) e salta ciò che un altro ha già mandato.
+- **La richiesta è il checkpoint.** Un dispositivo a cui manca lo storico pubblica il proprio checkpoint (S5), anche vuoto. Può farlo appena il relay lo ammette, cioè appena il suo AddDevice è sul relay e il suo utente è nella lista d'accesso: non deve prima aver ricevuto o validato nulla, e non firma alcun evento del gruppo. Se non ha ancora un registro, lo cifra per i dispositivi attivi degli utenti della lista d'accesso (S1). Vale su qualunque relay che lo ammetta, compreso quello indicato da un invito: è così che ritrova il gruppo chi è rimasto indietro dopo un cambio di relay. La richiesta resta sul relay finché non viene sostituita o scade (90 giorni), quindi chi risponde può collegarsi anche giorni dopo, senza mai essere online insieme a chi chiede.
+- **Chi risponde.** Qualunque dispositivo di un membro che, secondo il **proprio** registro, riconosce il richiedente come dispositivo attivo di un membro attuale. Risponde nella **casella** del richiedente (una per dispositivo sul relay, scrivibile solo dai co-membri) con buste cifrate per lui che contengono gli eventi originali firmati, identità e registro di controllo per primi. Aspetta un ritardo casuale (0–30 s) e salta ciò che un altro ha già mandato.
 - **Avanzamento.** Man mano che riceve, il richiedente ripubblica il checkpoint aggiornato; chi risponde manda solo ciò che ancora manca. Se dopo 7 giorni la richiesta non ha avuto risposta, il client lo dice all'utente ("nessun altro dispositivo si è ancora collegato").
 - **Limiti.** Quota per (utente scrivente, casella); vedi §20. **La completezza non si può dimostrare**: due fonti possono avere la stessa lacuna. Il dispositivo mostra quindi uno di questi quattro stati, e mai "completo":
 
@@ -356,13 +365,13 @@ Un evento valido che arriva dopo, da chiunque, si aggiunge normalmente.
 
 **S8 — Inviti, ingresso, cambio relay.** Invito = oggetto firmato da un dispositivo attivo di un membro attuale, con `groupId`, elenco relay, hash della testa di controllo, un identificativo casuale e una scadenza (al massimo 7 giorni). L'ingresso segue quest'ordine, senza dipendenze circolari:
 
-1. **Sala d'attesa.** Il nuovo utente si presenta al relay con la propria chiave di dispositivo e l'invito. Il relay verifica la firma dell'invito (conosce i dispositivi dei membri) e gli concede solo due cose: depositare la propria catena d'identità (S0; si verifica da sola, a partire dallo userId) e una **richiesta d'ingresso** con il proprio userId. Non può leggere nulla. Al massimo 5 richieste per invito e 20 pendenti per gruppo.
+1. **Sala d'attesa.** Il nuovo utente si presenta al relay con la propria chiave di dispositivo e l'invito. Il relay verifica la firma dell'invito (conosce i dispositivi dei membri) e gli concede solo due cose: depositare la propria catena d'identità (S0; si verifica da sola, a partire dallo userId) e una **richiesta d'ingresso** con il proprio userId. Non può leggere nulla. Una richiesta scade insieme al suo invito; al massimo 5 richieste per invito e 10 pendenti per membro che invita, così un solo membro non può riempire la sala. Un invito non è legato a una persona: chi lo intercetta può presentare una richiesta. Per questo il client del proprietario mostra, per ogni richiesta, quale invito ha usato, chi l'aveva emesso e un codice breve ricavato dallo userId, che il proprietario confronta con quello che il nuovo arrivato legge sul proprio schermo prima di ammetterlo.
 2. **Ammissione.** Un dispositivo "principale" del proprietario vede la richiesta, firma `AddMember` e pubblica la nuova lista d'accesso (S1).
 3. **Accesso.** Il relay, che valuta lista e identità, ammette i dispositivi del nuovo membro.
 4. **Storico.** Da quel momento le buste nuove hanno un wrap anche per lui; lo storico arriva nella sua casella (S7).
 5. **Prima firma.** Il nuovo membro valida tutto a partire dal `groupId` legato al creatore, prende i relay solo dal registro, e **non firma né pubblica eventi del gruppo finché non ha valutato il proprio AddMember efficace**.
 
-Chi possiede già il gruppo usa i relay di un invito solo per scaricare eventi di controllo, validati come estensione del registro che ha già; non abbandona mai un relay noto se non per un SetRelays efficace (C8).
+Chi possiede già il gruppo usa i relay di un invito solo per pubblicare il proprio checkpoint (S7) e ricevere eventi, che valida come estensione del registro che ha già; non abbandona mai un relay noto se non per un SetRelays efficace (C8).
 
 **Quando togliere il relay vecchio.** Durante una migrazione i client pubblicano su entrambi i relay. Prima di firmare (con la radice) il SetRelays che toglie il vecchio, il client del proprietario mostra, per ogni dispositivo attivo con un checkpoint valido sul relay vecchio, se ne ha pubblicato uno anche sul nuovo. Il criterio operativo è: tutti i dispositivi non inattivi sono passati, oppure sono trascorsi 90 giorni dall'aggiunta del relay nuovo. È un aiuto alla decisione, non una prova di completezza: chi resta indietro ritrova il gruppo con un invito.
 
@@ -373,7 +382,7 @@ Dopo N giorni senza relay raggiungibile, con accesso negato, o senza checkpoint 
 - **Contenuto:** elenco dei gruppi dell'utente, ognuno con i suoi relay (indirizzo e chiave pubblica), più un contatore; riempito a multipli di 1 KB.
 - **Forma:** una busta come in S3, i cui destinatari sono i dispositivi attivi dello stesso utente **più la chiave pubblica di recupero** (I1). La firma il dispositivo che la scrive.
 - **Dove:** ogni dispositivo scrive il proprio manifest, uno per dispositivo, sostituito quando il contatore cresce, (a) su tutti i relay dei propri gruppi e (b) sui relay dell'elenco iniziale dell'app che lo accettano. Un relay può accettare identità e manifest di chiunque (sono piccoli e limitati): è una scelta di chi lo gestisce.
-- **Vita:** ogni dispositivo riscrive il proprio manifest per intero almeno ogni 30 giorni e a ogni cambio (gruppo nuovo, gruppo lasciato, relay cambiato). Un manifest non rinnovato da 12 mesi scade; quelli dei dispositivi bloccati vengono tolti dal relay.
+- **Vita:** ogni dispositivo riscrive il proprio manifest per intero almeno ogni 30 giorni e a ogni cambio (gruppo nuovo, gruppo lasciato, relay cambiato). Un manifest non rinnovato da 12 mesi scade. Il manifest di un dispositivo bloccato **non** viene tolto prima: per chi ha perso l'unico telefono e lo ha bloccato, è l'unica copia rimasta dell'elenco dei gruppi.
 - **Lettura:** i dispositivi dell'utente e la sua radice. Chi legge fa **l'unione** dei manifest trovati su tutti i relay e di tutti i dispositivi. Ogni voce è solo un indizio: il gruppo si valida da zero come in S8. Per questo un manifest vecchio o manomesso non fa danni: al peggio manca una voce (che un'altra copia fornisce) o ce n'è una in più (che non supera la validazione). Dopo la validazione l'app separa tre cose: **gruppi attuali** (sono membro), **gruppi passati** (ne sono uscito o sono stato rimosso: restano consultabili se ho i dati) e **indizi scaduti** (gruppo o relay non raggiungibile o non valido), e riscrive il proprio manifest con i soli gruppi attuali.
 - **Limite dichiarato:** serve raggiungere almeno un relay che abbia una copia. Se l'utente usa solo relay propri, non presenti nell'elenco iniziale, deve conoscerne l'indirizzo (conviene annotarlo insieme alle 24 parole) o farsi mandare un invito da un membro. Senza nessuna di queste strade l'identità si recupera, i gruppi no.
 
@@ -407,7 +416,7 @@ Il recupero ha tre gradini distinti, e l'app li mostra separati: **identità** (
 
 Un backup è un file, non una copia del telefono.
 
-- **Contenuto:** gli eventi originali firmati dei gruppi dell'utente (intestazioni e payload) e l'elenco dei gruppi con i relay. **Mai** chiavi di dispositivo né contatori.
+- **Contenuto:** gli eventi originali firmati dei gruppi dell'utente (intestazioni e payload), le catene d'identità dei membri e l'elenco dei gruppi con i relay. **Mai** chiavi di dispositivo né contatori.
 - **Cifratura:** flusso cifrato di libsodium (`crypto_secretstream`, XChaCha20-Poly1305) con una chiave casuale, sigillata con `crypto_box_seal` per la chiave pubblica di recupero (I1). Il dispositivo scrive backup senza custodire alcun segreto; **solo le 24 parole li riaprono**.
 - **Ripristino:** si arruola un dispositivo nuovo con le 24 parole e si importa il file. Ogni evento è validato come se arrivasse da un altro membro. Un backup vecchio dà uno storico vecchio; il resto arriva dagli altri, se c'è. Dopo l'importazione lo stato si ricalcola per intero: un backup non può far tornare in vigore una versione sostituita né togliere un blocco. Quindi "ripristinare un backup" non garantisce da solo di non perdere nulla.
 - Il database locale è protetto dalla cifratura dello spazio di archiviazione del sistema operativo; il protocollo non aggiunge altro.
@@ -446,7 +455,7 @@ Criteri di accettazione:
 12. App reinstallata o database ripristinato: nessuna firma finché l'utente non conferma con le 24 parole; ne esce un dispositivo nuovo.
 13. Rientro con le sole 24 parole su installazione vuota, con il gruppo su un relay **non** presente nell'elenco iniziale: identità, gruppi e contenuti recuperati e mostrati come tre gradini.
 14. Migrazione di relay: aggiunta del nuovo, rimozione del vecchio solo con la radice; un client rimasto offline ritrova il gruppo.
-15. Quota esaurita: rifiuto esplicito, stato "non consegnato" visibile.
+15. Quota esaurita: rifiuto esplicito del relay, l'evento resta "salvato qui" con il motivo visibile.
 16. Dispositivo con fork: due repliche con rami diversi se ne accorgono dai checkpoint e si allineano.
 17. Eliminazione di un messaggio: sparisce per tutti (eliminazione logica); un evento con la parte cancellabile assente è mostrato come "contenuto mancante" e non rompe nulla.
 18. Ingresso di un nuovo membro secondo i cinque passi di S8, con proprietario e nuovo membro mai online insieme.
@@ -457,7 +466,7 @@ Diagnostica: stato del relay, lacune note, outbox, checkpoint, eventi in attesa 
 
 ## 17. Simulatore: prerequisito, non accessorio
 
-Otto giri di revisione su carta della 0.3 avevano trovato 185 difetti, 63 gravi (numeri dichiarati dagli autori, non verificati dal revisore esterno). Negli ultimi giri ogni correzione dei livelli 1 e 2 aveva introdotto errori nuovi. La 0.4 ha tolto regole dal livello 1 invece di correggerle ancora, ma **né le parti tolte né quelle aggiunte sono state riattaccate**. Queste regole non si verificano più leggendole.
+Otto giri di revisione su carta della 0.3 avevano trovato 185 difetti, 63 gravi (numeri dichiarati dagli autori, non verificati dal revisore esterno). Negli ultimi giri ogni correzione dei livelli 1 e 2 aveva introdotto errori nuovi. La 0.4 ha tolto regole dal livello 1 invece di correggerle ancora. La 0.5 ha corretto i rilievi di una review esterna, e le sue correzioni sono passate per un giro di attacco su carta con due revisori: 22 difetti, 8 gravi, tutti corretti nel testo; **le correzioni di quel giro non sono state riattaccate**. Il ritmo non è cambiato: ogni giro trova difetti nelle correzioni del precedente. Queste regole non si verificano più leggendole.
 
 Ordine di lavoro: (1) nucleo in TypeScript puro; (2) simulatore; (3) relay Docker; (4) chatboard; (5) spese. **Il simulatore viene prima della chatboard.**
 
@@ -517,7 +526,18 @@ Oltre alle storie casuali si mantiene un catalogo permanente: **ogni difetto tro
 | T32 | Lista d'accesso ricavata da un ramo nullo, o riportata indietro dal relay: nessun wrap a non membri, avviso, ripubblicazione (S1) |
 | T33 | Due firme richieste insieme sullo stesso dispositivo: in fila su un client onesto; fork rilevato se il client è guasto (I9) |
 | T34 | Backup vecchio importato: nessuna versione sostituita torna in vigore, nessun blocco sparisce (§13.1) |
-| T35 | Migrazione di relay con un dispositivo che non passa mai al nuovo (S8) |
+| T35 | Migrazione di relay con un dispositivo che non passa mai al nuovo, e che rientra con un invito dopo la rimozione del vecchio (S7, S8) |
+| T36 | Un membro firma un evento con `schemaVersion` inesistente, ammessa e non ammessa; lo stesso da un dispositivo bloccato: nessun dominio va in pausa se il proprietario non l'ha ammessa (E9) |
+| T37 | Pagamento o annullamento su un posto senza titolare firmato con `auth` vecchio dopo che il posto ha ricevuto un titolare (§9.2) |
+| T38 | Leave seguito da AddMember di un altro utente sullo stesso posto, con e senza RemoveMember in mezzo (C10, M1) |
+| T39 | RemoveMember su ramo nullo mentre il ramo vincente fa Rebind dello stesso posto (C4, M1) |
+| T40 | Evento del registro attaccato a un predecessore poi reso inefficace da un blocco (C3, C7) |
+| T41 | Versione che nomina un posto inesistente, poi riscritta citando le sue madri; poi il posto viene creato (§9.1) |
+| T42 | Accept (a) firmato da un dispositivo poi bloccato con frontiera successiva all'Accept (K3) |
+| T43 | Autore che non pubblica mai la parte cancellabile di un suo evento: nessun reinvio a vuoto, caselle non riempite (S5) |
+| T44 | Blocco dell'unico dispositivo e poi recupero con le 24 parole: il manifest c'è ancora (S9) |
+| T45 | Relay che nasconde un BlockDevice: gli altri membri lo ridepositano e se lo scambiano (S5) |
+| T46 | Dispositivo recuperato senza registro: pubblica il checkpoint cifrato per la lista e riceve lo storico (S1, S7) |
 
 ## 18. Punti aperti e rischi noti
 
@@ -577,7 +597,9 @@ La 0.5 **non riscrive** il protocollo: corregge punti precisi e toglie due funzi
 | B22 | Nessun criterio per togliere il relay vecchio | Criterio operativo (S8) |
 | B24 | Limiti sparsi | Tabella dei limiti (§20) |
 | §7 review | — | Limite della revoca dichiarato (§18) |
-| §9 review | 17 scenari | 35 scenari (§17.1) |
+| §9 review | 17 scenari | 46 scenari (§17.1) |
+
+**Correzioni nate dal giro di attacco sulla 0.5** (non presenti nelle review esterne): un tipo sconosciuto mette in pausa i client solo se il proprietario lo ha ammesso (E9); la validità di base si decide dalla sola intestazione (K1); l'eccezione "una rimozione su ramo perdente vale comunque" è stata spostata dal registro alla membership (C4, M1); il titolare di un posto lo dice solo il registro, non un Leave (C10); i poteri "di chiunque" su un posto senza titolare valgono solo per ciò che il posto ha visto prima di riceverne uno (§9.2); "non applicabile" è diventata una regola unica sulle versioni (§9.1); il checkpoint elenca a parte gli eventi posseduti senza contenuto e le catene d'identità (S5); l'outbox resta aperta finché c'è un dispositivo in attesa (S6); il manifest di un dispositivo bloccato non viene tolto (S9); quote per utente e non per gruppo (§20).
 
 ### 19.2. Dalla 0.3 alla 0.4
 
@@ -624,9 +646,9 @@ Sono **limiti di trasporto**, applicati dal relay o dal client per difendersi da
 | Checkpoint: scadenza / dimensione | 90 giorni / 64 KB | trasporto (S5) |
 | AddDevice per utente | 8 ogni 30 giorni | trasporto (S0) |
 | Blocchi ulteriori dello stesso dispositivo | 4 | trasporto (S0); il primo è sempre accettato |
-| Buste per dispositivo / per gruppo | 600 l'ora / 20 000 al giorno | trasporto (S2) |
+| Buste per dispositivo / per utente | 600 l'ora / 5 000 al giorno | trasporto (S2); nessuna quota comune al gruppo, che un solo membro potrebbe esaurire |
 | Casella dello storico | 200 MB per (utente scrivente, casella) | trasporto (S7) |
-| Richieste d'ingresso | 5 per invito, 20 pendenti per gruppo | trasporto (S8) |
+| Richieste d'ingresso | 5 per invito, 10 pendenti per membro che invita | trasporto (S8) |
 | Validità di un invito | al massimo 7 giorni | trasporto (S8) |
 | Manifest | 16 KB; rinnovo ogni 30 giorni; scadenza 12 mesi | trasporto (S9) |
 
