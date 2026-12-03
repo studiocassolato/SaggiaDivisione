@@ -90,7 +90,7 @@ Lo stesso meccanismo protegge chi perde tutto: le spese sono legate al **posto n
 
 ## Quando qualcuno esce o perde il telefono
 
-- **Uscire da un gruppo non cancella debiti né crediti.** Le spese già viste da almeno un altro membro restano valide e il saldo resta.
+- **Uscire da un gruppo non cancella debiti né crediti.** Le spese che almeno un altro membro aveva già visto prima dell'uscita restano valide, e il saldo resta.
 - **Telefono rubato.** Lo blocchi da un altro dispositivo. Le spese che quel telefono manda dopo il blocco finiscono **"in sospeso"**: visibili a tutti, ma fuori dai saldi finché non le confermi da un tuo dispositivo valido.
 - **Persona rimossa dal gruppo.** Le spese che aveva inserito offline e che nessuno aveva ancora visto finiscono "in sospeso" finché un membro del gruppo non le conferma.
 
@@ -114,7 +114,7 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 | Pagamenti confermati da chi riceve | Nessuno può azzerarsi un debito da solo | Un passaggio in più per chi riceve |
 | Chiunque nel gruppo può correggere | È ciò che ci si aspetta da un'app di questo tipo, ed è tutto tracciato | Un membro dispettoso può creare confusione, ma resta visibile e rimediabile |
 | Un proprietario, più un vice, per gruppo | Una sola voce decide chi entra e chi esce | Il gruppo non è del tutto "senza capo" |
-| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo quattro giri di attacco; i dettagli vanno ancora provati con test automatici | Qualche conferma a mano dopo un furto o un'uscita |
+| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo cinque giri di attacco; i dettagli vanno ancora provati con test automatici | Qualche conferma a mano dopo un furto o un'uscita |
 
 ## Rischi che restano
 
