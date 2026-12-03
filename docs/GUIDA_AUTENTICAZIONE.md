@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dai sette giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
+> **Stato.** Questa guida descrive le scelte uscite dalla review del protocollo e dagli otto giri di attacco. Sono proposte: [PROTOCOL.md](PROTOCOL.md) versione 0.2 non le contiene ancora tutte. Dove le due cose differiscono, è indicato in fondo.
 
 ## L'idea in una frase
 

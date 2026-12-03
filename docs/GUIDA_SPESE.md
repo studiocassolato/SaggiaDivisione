@@ -114,7 +114,7 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 | Pagamenti confermati da chi riceve | Nessuno può azzerarsi un debito da solo | Un passaggio in più per chi riceve |
 | Chiunque nel gruppo può correggere | È ciò che ci si aspetta da un'app di questo tipo, ed è tutto tracciato | Un membro dispettoso può creare confusione, ma resta visibile e rimediabile |
 | Un proprietario per gruppo. Il vice e il passaggio di proprietà arrivano dopo la prima versione | Una sola voce decide chi entra e chi esce. Con due voci le regole per i casi di disaccordo non hanno ancora retto agli attacchi | Il gruppo non è del tutto "senza capo". Nella prima versione, se il proprietario perde tutto, il gruppo va ricreato |
-| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo sette giri di attacco; i dettagli vanno ancora provati con test automatici | Qualche conferma a mano dopo un furto o un'uscita |
+| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo otto giri di attacco; i dettagli vanno ancora provati con test automatici | Qualche conferma a mano dopo un furto o un'uscita |
 
 ## Rischi che restano
 
