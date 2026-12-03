@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.3 descrive in modo tecnico (§5, §10, §12, §13). Le regole sono uscite da una review e da otto giri di attacco su carta; vanno ancora provate con test automatici.
+> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.4 descrive in modo tecnico (§5, §10, §12, §13). **Le regole non sono ancora verificate**: sono state riviste dopo una review esterna e vanno provate con test automatici prima di qualunque uso reale.
 
 ## L'idea in una frase
 
@@ -22,26 +22,43 @@ Tutto il sistema si regge su questo: ogni cosa importante è firmata, e chiunque
 
 | Oggetto | Cos'è | Dove sta |
 | --- | --- | --- |
-| **Frase di recupero** | 24 parole. È la tua chiave maestra: dimostra che sei tu anche se perdi tutto | Su carta, in un posto sicuro. Non resta sul telefono |
+| **Frase di recupero** | 24 parole. È la tua chiave maestra: dimostra che sei tu anche se perdi tutto, ed è l'unica cosa che può aggiungere o bloccare un dispositivo | Su carta, in un posto sicuro. Non resta sul telefono |
 | **Chiave del dispositivo** | Un timbro diverso per ogni telefono, tablet o computer | Dentro quel dispositivo, protetta dal sistema |
-| **Elenco dei tuoi dispositivi** | Un registro firmato che dice "questi dispositivi sono miei" e "questo l'ho bloccato" | Copiato in ogni gruppo di cui fai parte, così tutti possono consultarlo |
+| **Elenco dei tuoi dispositivi** | Un registro firmato dalla chiave maestra che dice "questi dispositivi sono miei" e "questo l'ho bloccato" | Sui relay, dove i membri dei tuoi gruppi possono consultarlo |
 
 Perché un timbro per dispositivo e non uno solo? Perché se ti rubano il telefono blocchi solo quel timbro, e gli altri dispositivi continuano a funzionare.
+
+## La regola più importante: decide solo il foglio
+
+**Per aggiungere un dispositivo o per bloccarne uno servono le 24 parole. Sempre.** Nessun telefono, da solo, può farlo.
+
+Nella versione precedente un telefono "principale" poteva aggiungere e bloccare altri dispositivi. Era comodo, ma voleva dire che un ladro con il tuo telefono sbloccato poteva aggiungere un dispositivo suo o chiudere fuori i tuoi. Le regole per impedirlo erano diventate tante e complicate, e a ogni prova ne saltava una. Ora la regola è una sola, e si capisce in una riga.
+
+Il prezzo: il foglio con le parole ti serve qualche volta in più. In pratica quando compri un telefono nuovo e quando ne perdi uno.
 
 ## Prima installazione
 
 1. L'app crea la tua chiave maestra e ti mostra le 24 parole. Le scrivi su carta.
 2. L'app crea la chiave di questo dispositivo.
 3. La chiave maestra firma la prima riga del registro: "questo telefono è mio".
-4. La chiave maestra viene tolta dal telefono. Da qui in poi lavora solo la chiave del dispositivo.
+4. La chiave maestra viene cancellata dal telefono. Da qui in poi lavora solo la chiave del dispositivo.
 
-## Aggiungere un secondo dispositivo
+## Aggiungere un altro dispositivo
 
-1. Il nuovo dispositivo crea la propria chiave e mostra un codice QR.
-2. Lo inquadri con un tuo dispositivo principale già attivo.
-3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale e confermi. Serve a evitare che qualcuno ti faccia inquadrare il QR di un dispositivo suo.
-4. Il telefono firma una nuova riga del registro: "anche questo computer è mio", e indica se è principale o semplice.
-5. Gli altri tuoi dispositivi ricevono un avviso.
+Ci sono due strade. In tutte e due servono le 24 parole.
+
+**Strada A: scrivi le parole sul dispositivo nuovo.** Installi l'app, scegli "ho già un'identità", digiti le 24 parole. L'app firma la riga "anche questo è mio", ritrova i tuoi gruppi e cancella subito la chiave maestra dalla memoria.
+
+**Strada B: scrivi le parole su un telefono di cui ti fidi già.** Serve quando il dispositivo nuovo è un computer, un browser o un apparecchio sempre acceso, dove non vuoi digitare le parole.
+
+1. Il dispositivo nuovo mostra un codice QR (o un testo da copiare).
+2. Lo apri con il tuo telefono.
+3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale. Serve a evitare che qualcuno ti faccia approvare un dispositivo suo.
+4. Digiti le 24 parole sul telefono. Il telefono firma la riga per il dispositivo nuovo e cancella la chiave maestra.
+
+Puoi avere al massimo quattro dispositivi attivi. Ognuno occupa un "posto" numerato da 1 a 4: per aggiungerne un quinto devi prima bloccarne uno.
+
+Quando aggiungi un dispositivo scegli anche se è **principale** o **semplice**. La differenza riguarda solo i gruppi che hai creato tu: da un dispositivo principale puoi far entrare e uscire le persone, da uno semplice no. Nessuno dei due può toccare gli altri tuoi dispositivi.
 
 ## Come ti riconosce il relay
 
@@ -71,44 +88,72 @@ Il collegamento serve solo a ricevere e spedire. La sicurezza vera sta altrove: 
 
 Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare un messaggio a tuo nome né modificarne uno.
 
+## Ritrovare tutto con le 24 parole
+
+Recuperare vuol dire tre cose diverse, e l'app te le mostra separate.
+
+1. **Chi sei.** Bastano le 24 parole.
+2. **In quali gruppi sei.** Ogni tuo dispositivo tiene aggiornato sui relay un piccolo elenco cifrato dei tuoi gruppi. Solo i tuoi dispositivi e le 24 parole possono aprirlo. L'app lo cerca sui relay che conosce. Se usi solo un relay tuo, che l'app non conosce, ti serve il suo indirizzo: **annotalo sul foglio insieme alle parole**. In alternativa un amico può mandarti un invito.
+3. **Cosa c'era dentro.** Lo storico arriva dagli altri membri, oppure da un file di backup.
+
+Se non resta nessuna copia da nessuna parte, le parole ti ridanno l'identità ma non i contenuti. Nessun sistema senza server centrale può promettere di più.
+
+## Il backup
+
+L'app può salvare un file di backup con tutto lo storico dei tuoi gruppi. Il file è cifrato in modo che **solo le 24 parole lo riaprano**. Non contiene le chiavi dei dispositivi.
+
+Un backup contiene quello che c'era quando è stato fatto. Se è di un mese fa, l'ultimo mese lo recuperi dagli altri membri, se ce l'hanno.
+
 ## Se qualcosa va storto
 
 | Cosa succede | Cosa fai | Cosa succede ai dati |
 | --- | --- | --- |
-| Perdi o ti rubano un telefono | Lo blocchi con le 24 parole, oppure da un dispositivo principale che non sia stato aggiunto da quel telefono | Quello che aveva già inviato resta. Quello che arriva dopo il blocco finisce "in sospeso" e non conta finché non lo confermi |
-| Perdi tutti i dispositivi | Installi l'app e inserisci le 24 parole | La tua identità è la stessa. Lo storico lo recuperi dagli altri membri |
-| Perdi i dispositivi e anche le 24 parole | Crei una nuova identità. Il proprietario di ogni gruppo ricollega il tuo nome alla nuova identità | I saldi restano, perché le spese sono legate al tuo posto nel gruppo e non alla chiave |
-| Ripristini un vecchio backup del telefono, o reinstalli l'app | L'app te lo segnala, chiede conferma e si presenta come un dispositivo nuovo da riabbinare | Nessuna perdita |
+| Perdi o ti rubano un telefono | Lo blocchi con le 24 parole, da un qualunque altro dispositivo | Il blocco vale subito sul dispositivo da cui lo fai, e sugli altri appena lo ricevono. Nel blocco indichi fin dove le voci di quel telefono sono buone: quelle dopo finiscono "in sospeso" e non contano finché non le confermi |
+| Perdi tutti i dispositivi | Installi l'app e inserisci le 24 parole | La tua identità è la stessa. I gruppi li ritrovi dall'elenco cifrato, lo storico dagli altri membri o da un backup |
+| Perdi i dispositivi e anche le 24 parole | Crei una nuova identità. Il proprietario di ogni gruppo ricollega il tuo posto alla nuova identità | I saldi restano, perché le spese sono legate al tuo posto nel gruppo e non alla chiave. Attenzione: se il proprietario sei tu, nessuno può farlo per te (vedi sotto) |
+| Reinstalli l'app, o ripristini il telefono da un backup di sistema | L'app se ne accorge, non firma nulla, e ti chiede le 24 parole per ripresentarsi come dispositivo nuovo | Dipende da cosa è rimasto: quello che manca arriva dagli altri membri o da un file di backup |
 
-Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un dispositivo nuovo. Un dispositivo già bloccato non può bloccarne altri.
+Il blocco di un dispositivo non si può annullare. Se serve, si aggiunge un dispositivo nuovo.
 
-Non tutti i dispositivi possono bloccare. Quando ne aggiungi uno scegli se è **principale** (può aggiungere e bloccare altri dispositivi) o **semplice** (può solo leggere e scrivere). Così un tablet di casa rubato non può chiudere fuori il tuo telefono. Ogni persona può avere al massimo quattro dispositivi attivi.
+**Se non hai il foglio con te** quando ti rubano il telefono, il blocco deve aspettare. Non è una catastrofe: quando lo farai potrai indicare a ritroso fin dove le voci erano tue, e tutto ciò che il ladro ha scritto dopo finirà "in sospeso".
 
-C'è un'eccezione importante: **un dispositivo non può bloccare quello che lo ha aggiunto.** Se dal telefono hai aggiunto il computer e poi ti rubano il telefono, per bloccarlo servono le 24 parole. La regola esiste perché altrimenti un ladro potrebbe aggiungere un dispositivo suo e usarlo per mettere in dubbio tutta la storia del telefono rubato.
+**Se sei il proprietario di un gruppo e perdi dispositivi e parole**, quel gruppo resta leggibile e si possono ancora inserire spese, ma nessuno può più far entrare o uscire persone. Il rimedio è creare un gruppo nuovo e riportarvi i saldi; l'app lo fa in automatico e ogni membro può controllare che i numeri coincidano.
+
+## Cosa può fare un ladro, detto con precisione
+
+Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
+
+- **può** scrivere voci nuove a tuo nome, finché non lo blocchi. Dopo il blocco quelle voci finiscono "in sospeso";
+- **non può** cambiare le voci già firmate, tue o di altri: la firma non tornerebbe più;
+- **non può** aggiungere un dispositivo suo né bloccare i tuoi: per quello servono le 24 parole;
+- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo, con le 24 parole annulli quelle mosse.
 
 ## Cosa vede il relay
 
 - **Vede:** chi fa parte di quale gruppo, l'elenco dei dispositivi di ciascuno, quando qualcuno scrive, quanto è grande un messaggio.
-- **Non vede:** il testo dei messaggi, gli importi, i nomi dati alle spese.
+- **Non vede:** il testo dei messaggi, gli importi, i nomi dati alle spese, l'elenco cifrato dei tuoi gruppi.
 
 ## Le scelte fatte, e perché
 
 | Scelta | Perché | A cosa si rinuncia |
 | --- | --- | --- |
 | Nessuna password, solo chiavi | Non c'è un archivio di password da rubare | Se perdi le 24 parole e tutti i dispositivi, nessuno può "reimpostarti" l'accesso |
-| Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va abbinato una volta |
-| La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per i casi gravi serve ritrovare il foglio con le parole |
-| Un dispositivo non blocca quello che lo ha aggiunto | Un ladro non può usare un dispositivo "figlio" per screditare il telefono rubato | Per bloccare il primo telefono servono le 24 parole |
+| Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va aggiunto una volta |
+| La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per aggiungere o bloccare serve ritrovare il foglio con le parole |
+| Solo le 24 parole aggiungono e bloccano dispositivi | Una regola sola, che un ladro non può aggirare. Le regole precedenti, con telefoni che ne comandavano altri, cedevano a ogni prova | Meno comodità: niente blocco "al volo" da un altro telefono senza il foglio |
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
 | La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
-| Il relay conosce i membri dei gruppi | Molto più semplice, e ha retto agli attacchi | Chi gestisce il relay sa chi parla con chi, non cosa dice |
+| Il relay conosce i membri dei gruppi | Molto più semplice | Chi gestisce il relay sa chi parla con chi, non cosa dice |
+| Elenco dei gruppi cifrato sui relay | Con le sole 24 parole ritrovi anche i gruppi, non solo l'identità | Serve raggiungere almeno un relay che ne abbia una copia |
 
 ## Rischi che restano
 
-- Un ladro con un telefono principale **sbloccato** può bloccare i dispositivi che quel telefono non ha come "genitore" e far finire "in sospeso" le tue voci. Non può cancellarle né falsificarle: rientri con le 24 parole e le riconfermi in un colpo solo.
 - Chi mette le mani sulle 24 parole diventa te. Vanno custodite come un documento.
+- Le 24 parole vanno digitate solo su un dispositivo di cui ti fidi. Mai in un browser o su un computer condiviso: per quelli c'è la strada B.
+- Un ladro con il telefono sbloccato può scrivere a tuo nome finché non lo blocchi (vedi sopra).
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
+- Queste regole sono nuove e non sono ancora state messe alla prova.
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.3, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.4, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
