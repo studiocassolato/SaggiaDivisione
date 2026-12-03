@@ -1,241 +1,281 @@
 # SaggiaDivisione — Specifica del protocollo distribuito
 
-**Versione:** 0.2 — bozza architetturale, 3 dicembre 2026
-**Stato:** decisioni consolidate e proposte da validare; non ancora una specifica wire interoperabile.
+**Versione:** 0.3 — bozza consolidata, 3 dicembre 2026
+**Stato:** regole consolidate dopo la review e otto giri di attacco su carta. Non è ancora una specifica wire interoperabile: le regole dei livelli 1 e 2 vanno ancora verificate con un simulatore (§17) e le correzioni dell'ultimo giro non sono state riattaccate.
+
+Le spiegazioni senza gergo sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md), [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md) e [GUIDA_SPESE.md](GUIDA_SPESE.md). La sintesi è in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md). Le differenze rispetto alla 0.2 sono in §19.
 
 ## 1. Scopo e principi
 
-Il protocollo permette a utenti e dispositivi di condividere dati senza dipendere da un server applicativo centrale. SaggiaDivisione è il caso d'uso delle spese condivise; una chatboard distribuita costituisce il primo proof of concept (PoC). Il protocollo deve essere indipendente dal dominio applicativo.
+Il protocollo permette a utenti e dispositivi di condividere dati senza un server applicativo centrale. L'obiettivo finale è SaggiaDivisione, un'app di spese condivise; una chatboard è il primo proof of concept (PoC).
 
-Decisioni consolidate: local-first e offline-first; identità crittografiche portabili; dispositivi autorizzabili e revocabili; eventi firmati e append-only; relay federati con persistenza temporanea; Personal Node opzionale con persistenza permanente; assenza di master globale, blockchain o quorum obbligatorio. La convergenza è eventuale, non una garanzia di consistenza immediata. Un utente deve poter lavorare offline e sincronizzare successivamente.
+Principi, in ordine di priorità:
 
-Le sezioni marcate **Proposta** dettagliano un possibile contratto implementativo, non una decisione già approvata. Le scelte aperte sono riepilogate alla fine.
+1. **Semplice.** Poche regole, nessun componente esterno che non sia stabile e adatto.
+2. **Sicuro.** Nel dubbio si chiude (fail-closed).
+3. **Niente sparisce da solo.** Nessuna regola automatica cancella o annulla un dato: ciò che è dubbio resta visibile, "in sospeso", fuori dai saldi, finché una persona non lo conferma.
 
-## 2. Attori e responsabilità
+Proprietà di base: local-first e offline-first; eventi firmati, immutabili, append-only; nessun master, quorum o blockchain; convergenza eventuale. **Lo stato è una funzione deterministica dell'INSIEME degli eventi valutati che una replica possiede**: stesso insieme, stesso stato, qualunque sia l'ordine di arrivo. L'orologio di sistema non decide mai nulla.
+
+### 1.1. Perimetro della prima versione
+
+Tagli deliberati, per ridurre le regole da verificare:
+
+- **Un solo proprietario per gruppo: chi lo crea, per sempre.** Niente vice, niente passaggio di proprietà.
+- **Un relay per gruppo** (due solo durante una migrazione). Nessun dialogo tra relay.
+- **Nessuna rotazione della chiave di cifratura** dei dispositivi. Nessuna forward secrecy dichiarata.
+- Gruppi da 2 a 20 utenti, al massimo 4 dispositivi per utente.
+
+Conseguenza accettata: se il proprietario perde tutti i dispositivi e anche le 24 parole, il gruppo va ricreato. Vice, passaggio di proprietà e più relay rientreranno quando il simulatore li coprirà.
+
+### 1.2. Componenti riusati
+
+Solo componenti stabili: **libsodium** (firme, cifratura, hash), **TLS**, **CBOR** in forma ristretta, **SQLite**, frase mnemonica di 24 parole in stile BIP39. Valutati ed esclusi perché immaturi o non adatti: Evolu, Keyhive/Beelay, p2panda, MLS e derivati.
+
+## 2. Attori
 
 | Attore | Responsabilità | Persistenza |
 |---|---|---|
-| Utente | Identità logica, autorizzazione dei propri dispositivi | Identità e credenziali |
-| Dispositivo | Firma, verifica, cifratura, applicazione e sincronizzazione degli eventi | Storico locale permanente |
-| Relay | Discovery/recapito e store-and-forward; nessuna autorità sul dominio | Temporanea, fino ad ACK o policy di scadenza |
-| Personal Node | Replica opzionale sempre disponibile per l'utente | Permanente secondo policy locale |
-| Gruppo | Contesto di condivisione, membri e autorizzazioni | Eventi di membership replicati |
+| Utente | Identità (chiave radice), elenco dei propri dispositivi | 24 parole, fuori dai dispositivi |
+| Dispositivo | Firma, verifica, cifra, valuta le regole, sincronizza | Storico completo, permanente |
+| Relay | Store-and-forward di buste cifrate; controllo d'accesso | Temporanea, a scadenza |
+| Proprietario | Unico autore del registro di controllo del gruppo | — |
+| Personal Node (opzionale) | Un normale dispositivo sempre acceso dell'utente | Storico completo |
 
-Il Personal Node non è un master: la sua indisponibilità non impedisce la creazione di eventi locali. Un relay non deve poter modificare eventi validi, decidere saldi o risolvere conflitti applicativi. I relay federano automaticamente messaggi pendenti, ACK firmati e prove di completamento, senza master né quorum. Il PoC richiede tre relay indipendenti in full mesh; la topologia di produzione resta aperta.
+Il relay non ha autorità sul dominio: non decide saldi, membership o conflitti. Può omettere o ritardare, non falsificare. Conosce chi fa parte di quale gruppo; non può leggere i contenuti.
 
-## 3. Separazione dei livelli
+## 3. Livelli di valutazione
 
-- **Identity Protocol:** utenti, dispositivi, prove di possesso delle chiavi, autorizzazione e revoca.
-- **Event Protocol:** eventi immutabili, firma originale, contenuto, riferimenti causali e validazione.
-- **Delivery Protocol:** destinatari, accodamento, retry, ACK per dispositivo e retention.
-- **Synchronization Protocol:** riconciliazione delle repliche, individuazione di eventi mancanti e replay.
+Ogni replica ricalcola lo stato da zero, a strati, ognuno dei quali dipende solo dai precedenti:
 
-Il trasporto non definisce l'identità di un utente. HTTP/WebSocket sono candidati per il relay; LAN, Nearby, P2P diretto e scambio tramite file sono trasporti possibili. Tutti devono rispettare le medesime regole di autenticità e validazione. Non è richiesta la connessione diretta tra i dispositivi di un utente.
+1. **Identità** — quali dispositivi di ogni utente sono validi o bloccati (§5).
+2. **Controllo** — il registro lineare del proprietario: membri, relay, tipi ammessi (§6).
+3. **Membership** — gli intervalli in cui ogni utente è membro (§7).
+4. **Contenuto** — eventi applicativi, quarantena e rilasci (§8).
 
-## 4. Identità e autenticazione
+Nessun livello dipende da uno successivo. Nessun risultato è "definitivo in cache": si ricalcola sull'intero insieme.
 
-Ogni utente ha un'identità crittografica indipendente dal relay. Ogni dispositivo possiede chiavi proprie e un'autorizzazione riconducibile all'identità utente. Le credenziali private non devono essere trasmesse al relay. La revoca di un dispositivo non equivale alla cancellazione dell'utente.
+## 4. Eventi (livello 0)
 
-Primitive previste: Ed25519 per le firme; X25519 per accordo di chiavi; AEAD per cifratura autenticata; TLS per protezione del trasporto. X25519 da solo non cifra né autentica: occorrono derivazione delle chiavi, autenticazione delle chiavi pubbliche, gestione dei nonce e un formato di envelope definiti. Evitare protocolli crittografici improvvisati.
+**E1 — Struttura.** Evento = intestazione firmata + payload separato. Intestazione in CBOR ristretto con chiavi intere: `version`, `suite`, `groupId`, `signerType` (device | root), `deviceId`, `seq`, `prev` (hash dell'evento precedente dello stesso dispositivo nello stesso contesto), `deps` (hash di teste note, max 16), `auth` (hash della testa del registro di controllo nota all'autore), `type` + `schemaVersion`, `payloadHash`, `createdAt` (solo informativo). Gli eventi firmati dalla radice non hanno `seq`/`prev`: la radice è offline e non tiene stato. Due eventi radice non sono mai un "fork".
 
-**Proposta — autenticazione di sessione:** il relay genera una challenge casuale, monouso e a breve scadenza; il dispositivo firma una rappresentazione canonica che comprende challenge, identificatore del relay, contesto del protocollo e dispositivo. Il relay verifica firma, autorizzazione e stato di revoca e apre una sessione limitata. La firma della sessione non sostituisce la firma dei singoli eventi. Proteggere da replay e riutilizzo cross-protocol.
+**E2 — Identificatore e firma.** `eventId = BLAKE2b-256(contesto || byte dell'intestazione)`. Firma Ed25519 su `(prefisso del tipo || eventId)`. Prefissi distinti per: evento, challenge del relay, busta, checkpoint, lista d'accesso, invito. I byte ricevuti non si riserializzano mai.
 
-**Proposta — registrazione dispositivo:** un dispositivo genera localmente le proprie chiavi; un'autorità dell'utente firma un certificato di autorizzazione che lega UserId, DeviceId e chiavi pubbliche. L'onboarding deve accertare il possesso della chiave privata del nuovo dispositivo. Il formato del certificato, il recupero dell'identità, la rotazione della chiave radice e la gestione delle revoche concorrenti restano aperti. Una revoca non può essere nota istantaneamente a repliche offline; la politica per eventi prodotti durante questa finestra è essenziale.
+**E3 — Niente orologi.** Nessun clock di Lamport sul filo. L'orario fisico non decide nulla.
 
-## 5. Discovery e bootstrap
+**E4 — Fork di dispositivo.** Due eventi dello stesso dispositivo con lo stesso `prev` si conservano entrambi come eventi distinti; il dispositivo viene segnalato.
 
-L'app include una lista iniziale di relay, con hostname e chiave pubblica. Il bootstrap consente di trovare punti di accesso anche alla prima installazione, senza un registro unico obbligatorio. Distinguere relay conosciuto, fidato e disponibile: essere raggiungibile non equivale a essere autorizzato o affidabile.
+**E5 — Passato causale.** Il passato causale di un evento è la chiusura transitiva su `prev ∪ deps ∪ auth ∪` gli hash che il payload cita come bersaglio (blocco, Accept, Annul, spesa modificata…). **Attenzione:** il passato causale è dichiarato da chi firma, e un attaccante può dichiarare di sapere meno di quanto sa. Nessuna regola deve premiare chi omette.
 
-**Proposta:** memorizzare configurazione, versione, stato di raggiungibilità e identità del relay; verificare la chiave attesa e TLS; consentire configurazione di relay aggiuntivi. Definire aggiornamento e rotazione delle chiavi di bootstrap senza fidarsi automaticamente di un endpoint che dichiara una nuova chiave. Relay e client possono propagare descrittori di relay conosciuti, senza attribuire loro automaticamente fiducia. Il formato dei descrittori, la discovery di utenti/dispositivi e la pubblicazione degli endpoint restano da specificare. I nomi visualizzati non sono identificatori sicuri.
+**E6 — Sequenze e deps.** `seq` parte da 0 con `prev = null`; un evento con `seq ≠ prev.seq + 1` è invalido. `deps` = le teste possedute dall'autore, escluso il proprio `prev`, ordinate per eventId, le prime 16. Solo eventi **valutati** (E7) possono comparire in `deps`, `auth` e nei checkpoint.
 
-## 6. Gruppi e membership
+**E7 — In attesa.** Un evento si valuta solo quando tutto il suo passato causale è posseduto e valutato. Fino ad allora è **in attesa**: conservato, mostrato come "mancano dati", senza effetto in alcun livello, e le dipendenze vengono richieste.
 
-Il gruppo ha un proprietario e membership versionata. L'applicazione deve verificare non solo che la firma di un evento sia valida, ma anche che il suo autore fosse autorizzato a produrre quel tipo di evento secondo lo stato di membership rilevante. Le modifiche di membership devono essere verificabili anche offline.
+**E8 — Codifica.** Contesti e prefissi sono costanti ASCII di 16 byte, concatenate. Decoder rigido: decodifica, ricodifica canonica, confronto dei byte; ogni differenza (chiavi duplicate, interi non minimi, lunghezze indefinite, chiavi sconosciute) è un rifiuto. Gli oggetti firmati che non sono eventi si firmano su `prefisso || BLAKE2b-256(prefisso || byte canonici senza il campo firma)`. I vettori di test fanno parte della specifica.
 
-**Proposta:** rappresentare creazione, invito/adesione, rimozione e cambio dei ruoli come eventi di controllo firmati. Ogni evento di contenuto riferisce la versione/epoca della membership e delle chiavi. Separare appartenenza al gruppo, autorizzazione a scrivere, accesso storico e diritto a ricevere eventi futuri. L'uscita o revoca non può cancellare dati già decrittati. Definire trasferimento di proprietà e comportamento in caso di owner perso o partizione.
+## 5. Identità (livello 1)
 
-## 7. Event model
+Ogni utente ha una **catena d'identità**: un DAG a sé (`groupId := userId`), i cui `prev`/`deps` citano solo eventi d'identità. È replicata in ogni gruppo dell'utente e conservata in chiaro sul relay (§10, S0).
 
-Gli eventi sono immutabili, append-only. Una modifica o cancellazione applicativa produce un nuovo evento che riferisce l'oggetto o l'evento precedente. Non si sovrascrive un evento firmato. Tutte le repliche devono poter ricostruire la proiezione dal medesimo insieme di eventi validi.
+**I1 — Radice.** Chiave radice derivata da una frase di 24 parole, tenuta offline. `userId = hash(chiave pubblica radice)`. Nessuna rotazione della radice. Gli eventi d'identità firmati dalla radice citano **tutte** le teste d'identità note, senza il tetto di 16.
 
-### 7.1. Event ed Envelope
+**I2 — AddDevice**(chiave di firma, chiave di cifratura, permesso ∈ {admin, write}, prova di possesso), firmato dalla radice o da un dispositivo admin valido e non bloccato. **Tetto:** per ogni utente contano al massimo 4 dispositivi validi non bloccati, scelti con ordine fisso (prima quelli aggiunti dalla radice, poi eventId crescente). Gli altri sono "in eccesso": non ricevono wrap e non accedono al relay; l'utente viene avvisato.
 
-L'**Event** è l'unità immutabile di informazione; l'**Envelope** è l'unità di trasporto. Un intermediario autorizzato può trasportare un evento altrui in un nuovo envelope senza modificare l'evento né sostituirne la firma originale. Questo vale per gossip, nuovi dispositivi e recupero storico.
+**I3 — BlockDevice**(bersaglio = hash dell'AddDevice del bersaglio, `frontiers` = mappa per gruppo → hash evento, anche parziale). La validità si decide **una volta sola**, guardando solo il passato causale P del blocco: è valido se firmato dalla radice, oppure da un dispositivo admin D ≠ bersaglio tale che l'AddDevice di D sia in P, D sia valido valutando il livello 1 sul solo P, e nessun blocco valido di D sia in P. Inoltre:
 
-**Proposta — contratti logici, non formati wire:**
+- un dispositivo non può bloccare sé stesso;
+- **un blocco firmato da un discendente del bersaglio (un dispositivo aggiunto dal bersaglio, anche indirettamente) non è valido: serve la radice;**
+- le frontiere non fanno parte di P; le chiavi della mappa sono `H(groupId || nonce del blocco)`, così la catena non rivela l'elenco dei gruppi;
+- il blocco non si annulla mai.
 
-```text
-Event {
-  protocolVersion, applicationSchemaVersion, eventId, streamId, eventType,
-  authorUserId, authorDeviceId, membershipVersion, deviceSequence,
-  lamport, dependencies[], createdAt, payload, authorSignature
-}
-Envelope {
-  protocolVersion, envelopeId, eventId, senderDeviceId,
-  recipientDeviceIds[], recipientSetHash, authorizationContext,
-  purpose, createdAt, encryptedEvent, senderSignature
-}
-```
+**I4 — Blocchi incrociati.** Due admin non bloccati che si bloccano a vicenda in concorrenza: entrambi i blocchi valgono; l'utente rientra con la radice, che aggiunge un dispositivo NUOVO.
 
-La firma dell'autore copre la rappresentazione canonica dell'evento, esclusa la firma stessa; la firma del mittente copre i campi immutabili dell'envelope, inclusi ciphertext, EventId e recipient snapshot. Il tipo evento e altri metadati applicativi possono rimanere dentro l'evento cifrato se non necessari al recapito. La costruzione crittografica effettiva resta da validare (§12); i metadati mutabili di inoltro sono separati dalle parti firmate.
+**I5 — Validità dei dispositivi.** Fissato da I3 l'insieme dei blocchi validi, la validità è un minimo punto fisso: i dispositivi aggiunti dalla radice sono validi; un dispositivo aggiunto dall'admin D è valido se e solo se D è valido e (D non ha blocchi validi, oppure l'AddDevice è nel passato causale di ogni blocco valido di D ed esiste un `Confirm(dispositivo)` firmato dalla radice o da un dispositivo valido senza blocchi). Un `Confirm` firmato dalla radice basta sempre, senza condizioni.
 
-Il **recipient snapshot** è l'insieme immutabile dei dispositivi conosciuti e autorizzati al momento della creazione dell'envelope, con riferimento al contesto di autorizzazione. L'hash usa un insieme normalizzato e una serializzazione canonica da definire. Gli eventi di autorizzazione/revoca si propagano come eventi di controllo; un dispositivo aggiunto o scoperto dopo recupera lo storico secondo i permessi, senza ampliare retroattivamente lo snapshot.
+**I6.** Gli eventi d'identità firmati da un dispositivo bloccato contano solo se stanno nel passato causale di ogni suo blocco valido. Non si applica ai BlockDevice, la cui validità è già fissata da I3.
 
-Lo stesso EventId può comparire in envelope differenti, con destinatari diversi. EventId deduplica lo storico; EnvelopeId distingue consegne e ACK. Reimpacchettare o cambiare destinatari richiede un nuovo EnvelopeId. Un ID riutilizzato con contenuto differente è un'anomalia. Definire ID, serializzazione canonica, domain separation e negoziazione delle versioni prima dell'interoperabilità. Gli orari fisici sono informativi, non una fonte affidabile di ordine globale. Un relay può trasportare schemi applicativi sconosciuti; un client non deve applicarli senza supporto, né dichiararli validi senza le verifiche richieste.
+**I7 — Frontiera e insieme accettato.** Per gruppo: l'insieme accettato di un dispositivo bloccato sono i suoi eventi antenati-o-uguali all'hash di frontiera lungo la sua catena `prev` in quel gruppo. Con più blocchi validi: si intersecano gli insiemi dei blocchi che citano il gruppo; un blocco che non cita il gruppo non esprime opinione se un altro lo cita; se nessuno lo cita, o l'evento di frontiera non è posseduto, l'insieme è vuoto. Una frontiera firmata dalla radice prevale su quelle dei dispositivi; più frontiere della radice si intersecano. Gli eventi di un dispositivo bloccato fuori dall'insieme accettato si ignorano anche per ogni fine strutturale: non generano la segnalazione E4 e non incidono su C3.
 
-## 8. Causalità, conflitti e proiezioni
+**I8.** La chiave di cifratura è fissata nell'AddDevice per tutta la vita del dispositivo. Chi vuole una chiave nuova aggiunge un dispositivo e blocca il vecchio.
 
-Version vector e clock di Lamport sono strumenti previsti per causalità e ordinamento; la scelta della rappresentazione concreta resta aperta. Lamport da solo non distingue eventi concorrenti da eventi causalmente correlati. Un vector clock può farlo, ma richiede una strategia per dispositivi revocati, contatori e dimensione delle versioni. Non usare l'orologio di sistema come criterio unico di vittoria.
+**I9 — Reinstallazione e ripristino.** Chiavi e contatore sono legati al dispositivo (non esportabili, esclusi dai backup). Il keystore di sistema conserva, accanto alle chiavi, un contatore monotono (ultimo `seq` firmato per contesto), scritto dopo il commit del database e prima della pubblicazione. All'avvio: se il database manca, è illeggibile o è più indietro del contatore, oppure il contatore manca, il dispositivo **non firma nulla** e avvisa l'utente. Solo dopo conferma esplicita ritira le chiavi e si arruola come dispositivo NUOVO; l'arruolamento del sostituto include il blocco del vecchio. Database ripristinato senza chiavi: stessa strada. Il client web è sempre un dispositivo "write" temporaneo.
 
-**Proposta:** identificare ogni flusso di origine per dispositivo e contatore monotono persistente; usare riferimenti di dipendenza o vettori per ricostruire causalità e lacune. Un contatore non deve ripartire dopo reinstallazione sotto la stessa identità di dispositivo. Un tie-break deterministico può ordinare la visualizzazione di eventi concorrenti, ma non stabilisce automaticamente quale transazione sia corretta.
+## 6. Registro di controllo (livello 2)
 
-La risoluzione dei conflitti è applicativa. Nella chatboard due modifiche concorrenti allo stesso messaggio possono essere mostrate o risolte con regole deterministiche. Nelle spese condivise sovrascrivere silenziosamente due revisioni concorrenti può alterare i saldi: rendere esplicito il conflitto e registrare la risoluzione come evento. I saldi sono proiezioni, non la fonte autorevole. Usare importi in unità minime intere e valuta esplicita nella futura applicazione spese.
+Uno per gruppo, **lineare**: ogni evento di controllo cita il predecessore.
 
-## 9. Delivery e ACK per dispositivo
+**C1 — Chi scrive.** Solo il proprietario, cioè l'utente che ha creato il gruppo (`groupId` = hash che include lo userId del creatore e un sale casuale), tramite un suo dispositivo admin valido e non bloccato o tramite la radice. Tipi nel registro: `AddMember(userId, memberId)`, `RemoveMember(userId)`, `SetRelays`, `SetAllowedTypes`, `Rebind(memberId → nuovo userId)`.
 
-Decisione fondamentale aggiornata: la conferma di un dispositivo NON rappresenta la conferma di tutti i dispositivi dell'utente. Il relay conserva il messaggio fino alla conferma di ogni dispositivo destinatario, salvo revoche e policy di retention. Non si presume che i dispositivi dello stesso utente si parlino direttamente.
+**C2 — Annotazioni fuori registro.** `AcceptControl(hash)` e `Annul(hash)` (solo radice del proprietario) e `UndoRebind` (vecchia radice di quel memberId) non sono anelli del registro: citano la testa solo tramite `auth`, non creano mai fork e contano ovunque si trovino. Annul prevale sempre su AcceptControl.
 
-L'ACK significa ricezione, verifica e salvataggio persistente; non significa che la persona abbia letto il messaggio nella UI. Un ACK non deve precedere il commit locale. Un messaggio ricevuto due volte va deduplicato; la seconda ricezione può comunque generare nuovamente l'ACK.
+**C3 — Fork** = due eventi di controllo con lo stesso predecessore P. Si valuta dopo C5, dall'alto verso il basso. A ogni fork: (1) tra i figli di P, è inefficace quello il cui passato causale contiene un fratello o un discendente di un fratello (l'autore conosceva l'altro ramo e ha biforcato lo stesso); (2) tra i rimanenti, uno firmato dalla radice batte quelli dei dispositivi; (3) poi vince l'eventId più basso; (4) i rami perdenti sono nulli: non hanno effetto, sono mostrati al proprietario come "da rifare", e tutti i membri sono avvisati. Eccezione: un `RemoveMember(M)` su un ramo nullo resta efficace contro M, salvo che esista un AddMember(M) efficace che ha quella rimozione nel proprio passato causale.
 
-**Registro di consegna:** mantenere per ogni envelope lo snapshot e lo stato pending/acknowledged/revoked/expired di ciascun destinatario. Ogni ACK è firmato dal dispositivo destinatario e lega almeno EnvelopeId, EventId, recipientSetHash e RecipientDeviceId, con contesto/versione del protocollo. Le prove sono verificabili indipendentemente da sessione e relay. Un ACK per A non soddisfa B; un ACK per un envelope non completa un altro envelope dello stesso evento. Un destinatario che possiede già l'evento può confermare un nuovo envelope dopo averlo verificato, senza duplicare l'evento.
+**C4.** La rimozione vince su un'aggiunta concorrente dello stesso membro; per riammettere serve un AddMember che abbia la rimozione nel passato causale.
 
-**Transactional Outbox:** creazione dell'evento nell'Event Store e registrazione della consegna pendente avvengono nella stessa transazione locale. L'outbox può contenere riferimenti anziché una seconda copia integrale del payload. L'evento rimane nello storico permanente; l'outbox resta pendente fino agli ACK richiesti o a revoche valide per i destinatari residui. Accettazione durevole da parte di un relay non equivale a consegna: retry con backoff/jitter e ripubblicazione su altri relay continuano fino alle prove richieste. Scadenza, rifiuto o errore permanente restano visibili e non diventano successo; conservare la possibilità di recupero secondo policy. Anche la prova di completamento deve essere verificata dal client prima di chiudere l'outbox.
+**C5.** Gli eventi di controllo firmati da un dispositivo non valido, o bloccato e fuori dall'insieme accettato, sono inefficaci; AcceptControl li rende efficaci, Annul li rende non accettabili per sempre. Se un AddMember è inefficace, annullato o nullo, i contenuti di quel membro vanno in quarantena (K2c), non vengono cancellati.
 
-Sul ricevente, evento/inbox e stato necessario a rigenerare l'ACK sono persistiti atomicamente prima dell'invio. Un crash dopo commit e prima dell'ACK deve consentirne la rigenerazione al riavvio.
+**C6.** I tipi di evento ammessi si valutano nello stato di controllo indicato da `auth`.
 
-Esempio: Bob ha telefono e laptop. Alice pubblica E1. Il relay riceve ACK dal telefono, ma il laptop è offline: E1 rimane disponibile. Il laptop torna online, valida e salva E1, poi conferma. Solo allora la copia temporanea può essere rimossa secondo policy.
+**C7.** Se `auth` punta a un evento di controllo nullo o inefficace, vale come se puntasse all'ultimo antenato efficace; se in quello stato l'autore non era membro, l'evento va in quarantena (K2c).
 
-Il destinatario deve distinguere eventi non ancora applicabili per dipendenze mancanti da eventi invalidi. **Proposta:** persistere i primi in una inbox verificata e chiedere le dipendenze; definire esplicitamente se tale persistenza soddisfa l'ACK. Non confermare come valido un evento non verificabile.
+**C8 — Relay.** `SetRelays` elenca al massimo 2 relay e deve condividerne almeno uno con l'elenco in vigore al predecessore. **Un SetRelays che toglie un relay è efficace solo se firmato dalla radice del proprietario.**
 
-## 10. Retention e disponibilità
+**C9.** Il proprietario non può uscire né essere rimosso.
 
-La persistenza temporanea evita di trasformare ogni relay in un archivio permanente. La persistenza a lungo termine appartiene ai client e ai Personal Node opzionali. La rimozione di una copia dal relay non equivale alla cancellazione logica del contenuto dal gruppo.
+## 7. Membership (livello 3)
 
-Un dispositivo inattivo indefinitamente può impedire il garbage collection. Occorre definire retention massima, quote, revoca/inattività e recupero dopo scadenza. La scadenza è una rinuncia alla garanzia di recapito da quel relay, non un ACK fittizio. Dopo la scadenza il recupero dipende dalla presenza di almeno una replica raggiungibile. Se tutte le copie permanenti sono perse, il protocollo non può recuperare l'evento.
+**M1.** La membership di un utente è un insieme di intervalli: ognuno comincia a un AddMember efficace e finisce alla prima rimozione efficace (compresa l'eccezione di C3) o al primo Leave efficace. Uscita e rimozione non cancellano debiti né crediti.
 
-### 10.1. Prove di completamento e tombstone
+**M2 — Leave.** È un evento di livello 3, non di contenuto. È efficace se: firma valida; dispositivo valido al livello 1 e (non bloccato, oppure il Leave è nell'insieme accettato); autore membro nello stato di controllo del proprio `auth`; autore diverso dal proprietario. Chiude l'intervallo individuato da `auth`. Non va mai in quarantena e non è mai bersaglio di un Accept.
 
-**Proposta — DeliveryCompletion:** `{ envelopeId, eventId, recipientSetHash, receipts[], revocationProofs[] }`, con snapshot firmato o riferimento verificabile all'envelope. Ogni relay verifica autonomamente la copertura di tutti i destinatari: ACK valido del relativo dispositivo oppure revoca emessa dall'autorità competente, applicabile a quella consegna. L'autorità, la causalità e la validità temporale delle revoche restano da precisare; una revoca ambigua non giustifica GC. Non basta la dichiarazione di completamento firmata da un relay.
+**M3 — Partecipanti virtuali e Rebind.** Spese e saldi sono legati al `memberId` (il posto nel gruppo), non alla chiave. Un memberId può non avere alcun utente (persona senza app). `Rebind` collega il posto a un'identità; serve anche a chi ha perso dispositivi e 24 parole.
 
-Verificata la prova, il relay può eliminare il payload e conservare un **tombstone di delivery** con le evidenze necessarie a verificarlo. È distinto da un evento applicativo di cancellazione. Se B torna online con un envelope che A ha già completato, A propaga la prova e B elimina la copia dopo verifica; non ricomincia la consegna. ACK e completamenti devono riconciliarsi anche quando il payload è già stato eliminato. Nessun relay elimina una copia solo assumendo che un altro la conservi.
+## 8. Contenuti e quarantena (livello 4)
 
-Durata di tombstone, retention dei payload, quote e trattamento dei relay assenti oltre tale durata sono **aperti**. Con memoria limitata non si garantisce la soppressione eterna dei replay: dopo GC delle prove un vecchio envelope può riapparire. Occorrono limiti espliciti e una politica da validare per replay, scadenze ed eventuali epoche di rientro; la deduplicazione locale dell'EventId evita effetti duplicati ma non tutto il traffico. Distinguere retry dello stesso envelope, trasferimento storico intenzionale in nuovo envelope, duplicato e replay ostile. Una scadenza del payload non produce una prova di completamento.
+**K1 — Validità di base.** Firma valida; dispositivo presente nella catena d'identità dell'autore; tipo ammesso (C6); `groupId` firmato uguale al gruppo di ricezione; un AddMember dell'autore nel passato causale (altrimenti l'evento è invalido e mostrato come "da un non membro").
 
-### 10.2. Federazione automatica relay-relay
+**K2 — Candidati alla quarantena** (visibili, conservati, fuori dai saldi):
 
-La federazione replica automaticamente envelope pendenti, ACK firmati e prove di completamento tra peer autorizzati. Ogni relay può accettare e recapitare autonomamente senza maggioranza, leader o contatto con un altro relay. Con un solo relay raggiungibile si opera sui dati presenti o successivamente pubblicati su quel relay; non si promette accesso immediato a dati isolati altrove.
+- (a) evento di un dispositivo non valido al livello 1, oppure bloccato e fuori dall'insieme accettato;
+- (b) evento di un membro M il cui `auth` cade in un intervallo chiuso da R (rimozione o Leave) e che non è nel passato causale di R, oppure il cui `auth` non cade in alcun intervallo (R = la rimozione che ha aperto il vuoto);
+- (c) evento il cui AddMember è inefficace, annullato o nullo;
+- (d) evento firmato da un'identità sostitutiva il cui Rebind è stato annullato.
 
-**Proposta di flusso:** autenticazione reciproca dei relay e controllo delle autorizzazioni; persistenza locale prima dell'accettazione; inoltro ai peer con deduplicazione per EnvelopeId; propagazione indipendente di ACK/completamenti; riconciliazione periodica e dopo riconnessione (**anti-entropy**) degli inventari di pending, ricevute e tombstone. Richiedere elementi mancanti con paginazione, limiti e backpressure; tollerare duplicati, riordino e ACK arrivati prima del payload. Un record non verificabile va isolato o richiesto con il suo contesto, mai usato per cancellare dati.
+**K3 — Rilasci.**
 
-Il PoC usa tre relay indipendenti in full mesh. Aggiunta o sostituzione di relay non cambia identità o eventi. Protocollo wire, inventari, politica di replica, ammissione dei peer e topologia futura restano da validare; discovery non autorizza automaticamente un peer a ricevere dati. I relay non decifrano i payload privati, ma verificano firme e prove di delivery necessarie alle proprie decisioni. Una loro ricevuta di storage non è un ACK destinatario.
+- *Esplicito:* `Accept(eventHash)` oppure `Accept(deviceId, fino a hash lungo prev)`. Per (a): firmato da un altro dispositivo valido non bloccato dello stesso utente, o dalla sua radice. Per (b), (c), (d): firmato da un utente diverso dall'autore del bersaglio, purché l'Accept sia valido di base e non in quarantena in quell'iterazione.
+- *Testimone* (solo per b): l'evento è nel passato causale di un evento E di un ALTRO utente, tale che E sia valido di base, non in quarantena in quell'iterazione, e R non sia nel passato causale di E.
 
-A storage esaurito, il relay rifiuta esplicitamente nuove accettazioni senza dichiararle persistite; il client mantiene la consegna pendente e prova altri relay. Non eliminare messaggi non consegnati fuori da una policy dichiarata. La perdita totale dei relay deve essere recuperabile aggiungendo relay fidati, autenticandosi, ripubblicando pending e riconciliando gli storici dalle repliche superstiti, senza backup dei vecchi relay.
+**K4 — Punto fisso.** Si parte con tutti i candidati in quarantena e si applicano i rilasci finché nulla cambia (minimo punto fisso; monotono perché i livelli 1–3 sono già fissati e i rilasci possono solo togliere dalla quarantena).
 
-## 11. Sincronizzazione e anti-entropy
+**K5.** Niente viene cancellato automaticamente. Un riferimento di dominio a un evento in quarantena (per esempio la modifica di una spesa in sospeso) è mostrato come orfano e non applicato.
 
-Delivery e sincronizzazione sono complementari. Delivery spinge eventi verso destinatari specifici; sincronizzazione confronta gli storici per colmare lacune dopo offline prolungato, reinstallazione autorizzata o perdita di una coda relay. Può avvenire con altri client o Personal Node, attraverso qualsiasi trasporto supportato e con verifica identica.
+**Perché la conferma a mano regge:** chi conferma una voce falsa avrebbe potuto inserirla lui stesso, e la sua firma resta accanto.
 
-**Proposta — sequenza:** autenticazione reciproca o tramite sessione; scambio dei contesti accessibili e riepiloghi per origine; richiesta degli intervalli/ID mancanti; trasferimento paginato di eventi; verifica e commit idempotente; aggiornamento del riepilogo; ripetizione fino a convergenza o interruzione. Un massimo contatore non dimostra l'assenza di lacune: rappresentare intervalli o gap. Eventi ricevuti fuori ordine devono essere gestibili; non avanzare un watermark contiguo oltre un buco.
+## 9. Regole di dominio
 
-La convergenza richiede che gli eventi validi arrivino a tutte le repliche autorizzate interessate e che i reducer siano deterministici. Snapshot e compattazione non fanno parte del PoC: un futuro snapshot deve conservare prove, causalità e storia necessarie per riconciliazione e revoche.
+**Spese (K6).** Importi in centesimi interi, valuta esplicita, saldi separati per valuta. Quote esplicite che sommano al totale, altrimenti la spesa è invalida. Il saldo è una proiezione, mai un dato salvato. Qualsiasi membro può modificare o annullare una spesa (firmato, storico conservato). Modifiche concorrenti ⇒ spesa "in conflitto": il saldo usa l'ultima versione comune finché non c'è una `Resolution` firmata, che cita l'insieme esatto delle versioni che risolve. Una modifica che non ha la Resolution nel passato causale e non è nell'insieme citato apre un NUOVO conflitto la cui ultima versione comune è quella risolta: il saldo non torna mai indietro. Due Resolution concorrenti diverse sullo stesso insieme sono un nuovo conflitto; nel frattempo vale quella con eventId minore. Un pagamento registrato da chi paga conta solo dopo la conferma di chi riceve; registrato da chi riceve conta subito.
 
-### 11.1. Gossip e recupero asincrono
+**Chatboard.** `MessageCreated`, `MessageEdited`, `MessageDeleted`; modifica ed eliminazione solo da parte dell'autore, citando la versione di base. Doppia modifica concorrente: nessuna versione è scartata, la visualizzazione sceglie con regola fissa e segnala il conflitto.
 
-Ogni client autorizzato può propagare eventi originati da altri, ACK firmati e prove di completamento, tramite relay o trasporti diretti. La propagazione conserva autenticità e permessi; non dipende dal mittente originale. Ripubblicare lo stesso envelope è un retry; trasferire lo storico a destinatari diversi richiede un nuovo envelope e autorizzazione all'accesso storico. Non inoltrare chiavi o dati a soggetti non autorizzati.
+**Redact.** Cancellazione fisica solo per un elenco chiuso di tipi (profilo, note, allegati, testo dei messaggi), mai per importi e quote. Resta l'intestazione firmata. La cancellazione fisica avviene dopo un periodo di grazia; un blocco sospende i Redact pendenti del dispositivo bloccato. Sul relay è al meglio possibile.
 
-**Proposta — messaggi di controllo:** `SyncRequest` indica contesto autorizzato, riepilogo con gap e dati richiesti; `SyncResponse` porta eventi originali o riepiloghi; `SyncContinuation` prosegue pagine tramite cursore; `SyncReceipt` conferma quanto verificato e salvato. Correlazione richiesta/risposta, cursori riprendibili, limiti e scadenze restano da specificare. Questi messaggi usano envelope autenticati e, quando necessario, cifrati; beneficiano di persistenza temporanea, federazione e ACK di delivery. SyncReceipt descrive il progresso della sincronizzazione e non sostituisce implicitamente gli ACK degli envelope.
+## 10. Relay, consegna, cifratura
 
-Un nuovo telefono pubblica una richiesta sul relay e si disconnette. Una replica autorizzata si collega ore dopo, riceve la richiesta e pubblica risposte paginabili cifrate per il telefono. Quest'ultimo torna online, verifica firme originali e permessi, salva, conferma e richiede le pagine successive. I client non devono essere online contemporaneamente. Retry e richieste duplicate sono idempotenti; un relay vuoto non può produrre lo storico: serve almeno una replica o backup con dati e chiavi necessari.
+**S0 — Catene d'identità sul relay.** Gli eventi d'identità sono conservati in chiaro, per userId, in un insieme append-only. Può aggiungerne chi è autenticato, se verificano sotto la radice o i dispositivi di quell'utente; al massimo 16 eventi per dispositivo firmatario, con limite di frequenza per quelli della radice. Il relay non ne rimuove e valuta il livello 1 da sé. La catena è leggibile solo da utenti che condividono una lista d'accesso con il titolare, e dalla radice del titolare, che si autentica firmando la challenge: così funziona il rientro con le 24 parole su un'installazione vuota.
 
-## 12. Cifratura e confini di fiducia
+**S1 — Accesso.** Il dispositivo firma una challenge del relay (casuale, monouso, breve, legata all'identità del relay) sopra TLS. Per gruppo il relay tiene una **lista d'accesso** = userId dei membri + contatore; la lista firma anche `groupId`, identità del relay e hash della lista precedente. Una nuova lista è accettata solo se firmata da un dispositivo admin valido non bloccato del proprietario (lo userId del proprietario è legato al `groupId`, quindi un relay vuoto verifica la prima lista senza storia) con contatore esattamente precedente + 1, oppure dalla radice del proprietario con un contatore più alto. Una lista firmata dalla radice si sostituisce solo con una della radice più alta o con una di dispositivo che ne cita l'hash. A ogni sincronizzazione i client confrontano la lista con il registro di controllo; se non coincidono avvisano i membri e il client del proprietario ripubblica.
 
-Il contenuto deve essere cifrato end-to-end quando il contesto è privato; il relay può vedere metadati necessari al recapito ma non il payload. Per la chatboard pubblica, la visibilità universale è una regola applicativa deliberata e non dimostra la riservatezza di gruppi privati. TLS resta necessario anche con E2E.
+**S2 — Registro delle buste.** Per gruppo, append-only, fino a una scadenza firmata dal mittente (minimo 7 giorni, massimo 90), con offset locali e un "epoch id" casuale. Il client che legge invia (epoch id, offset, hash della busta a quell'offset); il relay conserva per sempre l'hash originale di ogni offset, anche dopo scadenza o Redact; se non coincide risponde "reset" e il client rilegge da zero deduplicando per eventId. Quote per dispositivo autenticato e per gruppo; il mittente dichiarato nella busta deve coincidere con il dispositivo autenticato; buste identiche si salvano una volta.
 
-**Proposta:** definire un envelope cifrato autenticato per destinatari o chiavi di gruppo con epoche. La scelta tra cifratura per dispositivo e chiavi di gruppo, la distribuzione/rotazione, il recupero storico, forward secrecy e post-compromise security restano aperti. Non dichiarare queste proprietà prima di averle progettate e verificate. Proteggere chiavi locali con i servizi sicuri della piattaforma; considerare backup cifrato e perdita del dispositivo. Un relay malevolo può omettere, ritardare o osservare traffico e metadati: la firma non garantisce disponibilità né anonimato.
+**S3 — Busta.** Intestazione (versione, suite, tag del gruppo, scadenza, dispositivo mittente) + testo cifrato + al massimo 64 wrap, il tutto coperto dalla firma del mittente. Testo cifrato = l'evento completo firmato dall'autore, sotto XChaCha20-Poly1305 con chiave casuale di 32 byte e nonce di 24 byte nuovi per ogni busta, intestazione come dato associato. Ogni wrap = quella chiave sigillata con `crypto_box_seal` per la chiave X25519 di un dispositivo destinatario; nessun identificativo di destinatario, ordine mescolato. I wrap vanno **sempre a tutti** i dispositivi validi non bloccati dei membri attuali (entro il tetto I2). Oltre 64 destinatari si pubblicano più buste con lo stesso evento. Non ci sono chiavi di gruppo.
 
-## 13. Affidabilità, abusi e limiti
+**S4.** Chiavi di firma e di cifratura separate per dispositivo. Un backup ripristinato o una reinstallazione sono sempre un dispositivo NUOVO (I9).
 
-**Proposta:** retry con backoff e jitter; limiti di dimensione, rate limit, quota per identità e relay; paginazione e backpressure; gestione esplicita degli errori permanenti e transitori. Verificare input non fidato prima di allocazioni costose; bloccare replay, duplicati e invii non autorizzati. Definire limiti di dipendenze, eventi fuori ordine e richieste di sync. Un'identità crittografica non prova che l'utente sia una persona unica: una board pubblica richiede policy anti-spam e moderazione separate.
+**S5 — Checkpoint.** Uno per dispositivo per gruppo sul relay, sostituito e non accodato, firmato, cifrato per tutti i dispositivi validi, con contatore crescente e scadenza; contenuto: per ogni dispositivo autore, l'ultimo evento contiguo valutato posseduto. Serve a: indicatore "consegnato"; etichetta "attivo" (solo interfaccia); scoprire lacune. Un checkpoint che regredisce si ignora. Chi riceve una busta valida in cui nessun wrap si apre non pubblica nulla: rilegge i checkpoint altrui e chiede una risincronizzazione solo se mostrano un evento che non possiede. Chi vede dai checkpoint che a un dispositivo mancano eventi li manda alla sua casella, con il ritardo casuale di S7.
 
-Un sistema senza quorum può avere partizioni e stati temporaneamente diversi. Non promettere consistenza forte, consegna esattamente una volta o disponibilità in assenza di qualsiasi replica. Il modello pratico è recapito ritentabile almeno una volta quando possibile e applicazione idempotente.
+**S6 — Outbox.** L'evento e la consegna pendente si scrivono nella stessa transazione locale. L'outbox si chiude solo quando un dispositivo di un altro utente copre l'evento nel proprio checkpoint (gruppo con un solo utente: un altro proprio dispositivo). Fino ad allora lo stato "non ancora replicato" è visibile e l'evento viene ripubblicato prima della scadenza.
 
-## 14. PoC: distributed chatboard
+**S7 — Storico per dispositivi nuovi o rientranti.** Casella per dispositivo sul relay, scrivibile solo dai co-membri; qualunque membro valido risponde con blocchi di eventi originali firmati, dopo un ritardo casuale (0–30 s) e solo se la lacuna non è già coperta. Quota per (utente scrivente, casella). Il dispositivo mostra "storico incompleto" finché le sequenze per autore non raggiungono teste confermate da due utenti diversi, quando esistono.
 
-Board comune: tutti gli utenti ammessi vedono tutti i messaggi. Non occorre implementare subito gruppi privati o contabilità. Il PoC deve verificare identità, comunicazione, persistenza, autenticità, modifiche e sincronizzazione; non soltanto una chat WebSocket centralizzata.
+**S8 — Inviti e cambio relay.** Invito = oggetto firmato da un dispositivo valido di un membro attuale, con `groupId`, elenco relay e hash della testa di controllo. Un NUOVO membro lo usa solo per trovare il gruppo: valida tutto a partire dal `groupId` legato al creatore, prende i relay solo dal registro, e non firma né pubblica finché non ha valutato il proprio AddMember efficace. Chi possiede già il gruppo usa i relay di un invito solo per scaricare eventi di controllo, validati come estensione del registro che ha già; non abbandona mai un relay noto se non per un SetRelays efficace (C8). Dopo N giorni senza relay raggiungibile, con accesso negato, o senza checkpoint di altri utenti, il client mostra "potresti essere stato spostato o rimosso: chiedi un nuovo invito a un membro".
 
-**Proposta di eventi:** `MessageCreated`, `MessageEdited`, `MessageDeleted`; gli ultimi due riferiscono il messaggio e la revisione di base. Per il PoC soltanto l'autore modifica/cancella i propri messaggi; il conflitto concorrente deve essere osservabile. Un tombstone è una cancellazione logica, non una garanzia di cancellazione fisica.
+**Cosa non si promette.** Consistenza forte, consegna esattamente una volta, disponibilità senza alcuna replica, forward secrecy, anonimato verso il relay.
 
-**Criteri di accettazione proposti:**
+## 11. Cosa vede il relay
 
-1. Due identità su dispositivi distinti si autenticano e condividono un messaggio tramite relay.
-2. Il destinatario offline riceve dopo il ritorno online; riavvio del relay non perde la coda persistita.
-3. Due dispositivi dello stesso utente ricevono indipendentemente; l'ACK del primo non elimina la consegna al secondo.
-4. Crash dopo commit e prima dell'ACK: il retry non duplica il messaggio.
-5. Firma alterata o dispositivo non autorizzato: evento respinto; challenge riutilizzata: autenticazione respinta.
-6. Creazione e modifica offline, invio fuori ordine e duplicati: proiezione coerente dopo sync.
-7. Modifiche concorrenti: esito deterministico o conflitto esplicito; nessuna perdita silenziosa della storia.
-8. Relay non raggiungibile: creazione locale e recupero successivo. Verificare obbligatoriamente i tre relay federati e, separatamente, una replica permanente opzionale.
-9. Revoca e scadenza: il comportamento rispetta la policy definita; recupero storico mediante replica superstite.
+Vede: chi fa parte di quale gruppo, gli elenchi dei dispositivi, quando qualcuno scrive, la dimensione delle buste. Non vede: testi, importi, quote, saldi, tipi di evento.
 
-Configurazione minima del PoC: **tre relay indipendenti in full mesh, tre identità, almeno cinque dispositivi e una board**. Un client headless che condivida il core applicativo è una proposta utile per rendere ripetibili gli scenari di guasto.
+## 12. Onboarding
 
-**Ulteriori test di accettazione:**
+- **Prima installazione:** l'app genera la radice, mostra le 24 parole, crea la chiave del dispositivo, la radice firma il primo AddDevice (admin) e viene rimossa dal dispositivo.
+- **Secondo dispositivo:** il nuovo genera le chiavi e mostra un QR; un dispositivo admin lo inquadra; i due schermi mostrano lo stesso codice breve da confrontare; l'admin firma l'AddDevice.
+- **Bootstrap dei relay:** l'app include un elenco iniziale (hostname e chiave pubblica). Raggiungibile non significa fidato: i relay di un gruppo sono solo quelli del suo registro di controllo.
 
-10. Pubblicazione su A e ricezione da B senza ulteriore intervento del mittente: replica automatica e ACK convergono su tutti i relay.
-11. Un solo relay disponibile accetta e recapita senza quorum; un nuovo dispositivo presenta prove di autorizzazione verificabili localmente.
-12. Partizione e rientro di B dopo il completamento su A: anti-entropy propaga il tombstone e impedisce la resurrezione entro la retention delle prove.
-13. ACK contraffatti, per altro dispositivo o altro recipientSetHash non completano la consegna; prova incompleta o revoca non verificabile non permette GC.
-14. Due envelope dello stesso evento con snapshot diversi restano indipendenti; il destinatario conferma entrambi senza duplicare lo storico.
-15. Nuovo dispositivo non noto al mittente recupera lo storico anche con client mai contemporaneamente online, relay inizialmente vuoti e ripresa dopo interruzione di una pagina.
-16. Crash prima/dopo commit di Event Store e outbox, e perdita del relay prima della replica: nessuna creazione confermata localmente perde lo stato pendente; retry su altro relay fino agli ACK.
-17. Mittente originale offline: un altro client autorizzato propaga evento e ACK, senza sostituire la firma dell'autore.
-18. Perdita totale e sostituzione dei tre relay: ripubblicazione pending e recupero storico da client superstiti senza restore dei relay.
-19. Quota/storage esaurito e scadenza di payload/tombstone: rifiuto esplicito, retry alternativo, stato non consegnato e limite anti-replay osservabili.
-20. Discovery di relay non fidato non modifica il trust; invito, pairing, revoca e ripristino di vecchio backup rispettano autorizzazioni e unicità delle sequenze.
+## 13. Recupero
 
-**Diagnostica del PoC:** mostrare raggiungibilità e identità dei relay, stato federazione/ultima riconciliazione, eventi locali e gap conosciuti, dispositivi e recipient snapshot, outbox/retry/errori, ACK pendenti, scadenze/completamenti e percorso di arrivo. Separare «nessuna lacuna conosciuta», «consegna in corso», «offline» e «conflitto»: nessuna replica può escludere eventi ancora offline. Log correlati tramite EventId/EnvelopeId, senza payload privati, credenziali o chiavi; dettaglio e retention dei log da definire.
-
-## 15. Applicazione futura: divisione spese
-
-Una spesa nasce con un evento, contiene pagatore, importo, valuta e ripartizione. Modifiche, annullamenti e regolazioni sono nuovi eventi. Ogni replica calcola saldi locali dallo storico valido. Una modifica concorrente richiede una regola di dominio; la semplice vittoria dell'ultimo timestamp non è sufficiente. Il protocollo non esegue pagamenti bancari e non garantisce che una dichiarazione di pagamento corrisponda a un trasferimento reale.
-
-Un **partecipante virtuale** può figurare nella ripartizione economica senza avere installato l'app. È un concetto applicativo: non possiede implicitamente identità crittografica, dispositivi o ACK. L'associazione successiva a un utente reale deve essere esplicita e verificabile secondo le regole del dominio.
-
-## 16. Integrazione e stack
-
-Stack discusso: TypeScript, React, Capacitor, .NET, SQLite e Docker. Separare core del protocollo, adattatori di storage/trasporto e applicazione. **Proposta:** relay .NET containerizzato, client React/Capacitor e storage SQLite dove supportato; definire adattatore web e compatibilità crittografica prima di scegliere librerie. Un eventuale MCP è un'interfaccia sopra un client/nodo autorizzato, non sostituisce il protocollo: accesso limitato per identità, consenso per azioni e nessuna esposizione di chiavi private. L'integrazione MCP resta da progettare.
-
-### 16.1. Personal Node
-
-Il Personal Node è un normale dispositivo autorizzato dell'utente, con proprie chiavi e ACK quando incluso nello snapshot. Può essere limitato a determinati gruppi e alla sola lettura: può confermare la persistenza dei dati senza acquisire il diritto di generare modifiche applicative. Offre una replica permanente anche quando gli smartphone sono spenti, senza essere obbligatorio. Può esporre REST API, MCP, Web UI e webhook con autenticazione e permessi espliciti; contratti, gestione degli accessi ed esposizione di rete restano da progettare.
-
-### 16.2. Inviti, pairing e bootstrap operativo
-
-Inviti via link/QR e scambio di identità in prossimità devono verificare identità e permessi, senza fidarsi dei nomi visualizzati. **Proposte da validare:** invito con autorizzazione firmata già utilizzabile mentre l'invitante è offline, oppure richiesta che attende approvazione successiva; definire scadenza, destinatario, monouso, revoca e protezione dai replay. Associare un nuovo dispositivo richiede prova di possesso delle sue chiavi e certificato autorizzato, non il semplice possesso del link.
-
-Distinguere quattro proprietà: **bootstrap** (distribuito nell'app), **known** (scoperto), **trusted** (esplicitamente autorizzato), **available** (raggiungibile). Non sono stati esclusivi: un relay può essere fidato e offline. Link, QR e configurazione manuale possono condividere endpoint e identità dei relay; l'importazione deve verificare la chiave e rendere esplicito il trust. Nessuna pubblicità di peer cambia da sola l'autorizzazione.
-
-Per il PoC è **proposta** una whitelist locale delle identità utente con certificati firmati dei dispositivi, verificabili anche dall'unico relay online. La challenge prova il possesso della chiave, non il diritto di accesso; verificare entrambi. Politica di ammissione, distribuzione della whitelist e aggiornamento revoche restano aperti, inclusa la finestra di revoche ignote durante partizioni.
-
-### 16.3. Backup e ripristino
-
-Il backup cifrato deve includere identità utente e credenziali di recupero, gruppi, relay e relativi riferimenti di trust, contatti e, secondo il modello crittografico, chiavi necessarie allo storico. L'Event Store completo è consigliato; senza di esso il recupero dei dati dipende da repliche superstiti. Trasferire l'identità non equivale a recuperare lo storico. Il relay temporaneo non è un backup.
-
-Dopo il ripristino di un vecchio backup è preferibile generare nuove chiavi e un nuovo DeviceId, autorizzarlo e riconciliare dati e revoche, evitando riuso di contatori o nonce. Non riattivare automaticamente credenziali revocate. Formato del backup, protezione delle credenziali, recovery della root key, rotazione e autorità di riassociazione restano da validare; non promettere recupero se sono perdute tutte le copie o le chiavi necessarie.
-
-## 17. Decisioni ancora necessarie prima della specifica wire
-
-| Tema | Da definire |
+| Caso | Strada |
 |---|---|
-| Identità | Formato certificati, recupero, pairing, revoca concorrente e validità temporale |
-| Discovery | Lookup utenti/dispositivi, descrittori, ammissione peer e aggiornamento bootstrap |
-| Eventi | Schema canonico Event/Envelope, firme, ID, versioning, limiti e dipendenze |
-| Causalità | Rappresentazione vettori/clock, gap, equivocation e conflitti |
-| Membership | Autorità, inviti, owner recovery, epoche, revoca durante partizioni |
-| E2E | Protocollo di distribuzione chiavi, AEAD/KDF, rotazione e history access |
-| Delivery | Formato snapshot/ACK/completamenti, verifica revoche, inventari federazione e retry |
-| Retention | Durata payload/tombstone, quote, inattività, replay dopo GC e rientro relay |
-| Sync | Messaggi, paging, autorizzazione, riepiloghi e snapshot futuri |
-| PoC | Politiche pubbliche, storage web, test interoperabilità e threat model |
+| Dispositivo perso o rubato | BlockDevice da un altro admin che non discende da quello perso, oppure con le 24 parole; le voci fuori frontiera vanno in sospeso e si confermano in blocco |
+| Tutti i dispositivi persi | 24 parole su installazione nuova: stessa identità, dispositivo nuovo, storico dagli altri membri |
+| Dispositivi e 24 parole persi | Nuova identità; il proprietario fa Rebind del posto nel gruppo |
+| Backup ripristinato o app reinstallata | Dispositivo nuovo, dopo conferma (I9) |
+| Relay perso | I dispositivi ripubblicano dallo storico locale |
+| Tutte le repliche perse | Nessun recupero |
 
-Questi punti non impediscono di prototipare, ma impediscono di dichiarare oggi una specifica completa e interoperabile. Prima del rilascio sono necessari test di partizione/crash, test crittografici e una revisione indipendente della sicurezza.
+## 14. Personal Node
+
+È un normale dispositivo dell'utente, sempre acceso, di solito con permesso "write". Dà una replica permanente quando i telefoni sono spenti. Non ha ruoli speciali nel protocollo. Eventuali API, MCP o interfacce web stanno sopra di esso, con permessi espliciti e senza esporre chiavi; sono da progettare.
+
+## 15. Stack e distribuzione
+
+- **Client:** TypeScript, React, Capacitor; SQLite dove disponibile; libsodium. Il nucleo del protocollo (eventi, livelli 1–4) è un modulo separato dall'interfaccia e dagli adattatori di storage e trasporto, eseguibile anche senza interfaccia per i test.
+- **Relay:** distribuito come **immagine Docker**: un container con un volume per i dati (SQLite) e TLS davanti. Chiunque può ospitarne uno. Il linguaggio del relay non è fissato; poiché il relay deve valutare il livello 1 (S0), si raccomanda che riusi lo stesso modulo di verifica dei client, per non scrivere due volte le stesse regole.
+- **Trasporto:** HTTPS/WebSocket verso il relay. Altri trasporti (LAN, file) sono possibili in futuro e devono rispettare le stesse verifiche.
+
+## 16. PoC: chatboard
+
+Una board comune: tutti gli utenti ammessi vedono tutto. Configurazione minima: **un relay in Docker, tre identità, almeno cinque dispositivi, una board**, più un client senza interfaccia per ripetere gli scenari.
+
+Criteri di accettazione:
+
+1. Due identità su dispositivi distinti si autenticano e si scambiano un messaggio tramite il relay.
+2. Destinatario offline: riceve al rientro. Riavvio del relay: nessuna busta persa.
+3. Due dispositivi dello stesso utente ricevono in momenti diversi, ognuno con il proprio cursore.
+4. Firma alterata, dispositivo non in catena o bloccato, challenge riusata: rifiuto.
+5. Creazione e modifica offline, arrivo in disordine, duplicati: stessa proiezione su tutti.
+6. Doppia modifica concorrente: conflitto visibile, nessuna versione persa.
+7. Relay irraggiungibile: si scrive in locale, l'outbox mostra "non ancora replicato" e si chiude dopo il rientro.
+8. Blocco di un dispositivo: le sue voci fuori frontiera vanno in sospeso e si rilasciano con Accept.
+9. Rimozione di un membro: le voci già viste restano, le altre vanno in sospeso.
+10. Relay ripristinato da backup o svuotato: i client se ne accorgono (S2) e ripubblicano.
+11. Dispositivo nuovo: recupera lo storico dalla casella con client mai online insieme; "storico incompleto" finché manca la seconda conferma.
+12. App reinstallata o backup ripristinato: nessuna firma finché l'utente non conferma; ne esce un dispositivo nuovo.
+13. Rientro con le 24 parole su installazione vuota.
+14. Migrazione di relay: aggiunta del nuovo, rimozione del vecchio solo con la radice; un client rimasto offline ritrova il gruppo.
+15. Quota esaurita: rifiuto esplicito, stato "non consegnato" visibile.
+
+Diagnostica: stato del relay, lacune note, outbox, checkpoint, eventi in attesa e in sospeso con il motivo. Log correlati per eventId, senza contenuti né chiavi.
+
+## 17. Simulatore: prerequisito, non accessorio
+
+Otto giri di revisione su carta hanno trovato 185 difetti, 63 gravi. Negli ultimi tre giri ogni correzione dei livelli 1 e 2 ha introdotto errori nuovi. Queste regole non si possono più verificare leggendole.
+
+Prima di qualunque uso reale il nucleo va eseguito in un simulatore che genera migliaia di storie casuali e a ogni storia verifica:
+
+- **convergenza:** repliche con lo stesso insieme di eventi hanno lo stesso stato, in qualunque ordine di arrivo;
+- **niente sparisce:** nessun evento valido di base diventa invisibile; al peggio è in sospeso e rilasciabile;
+- **recupero:** da ogni stato raggiungibile l'utente rientra con le 24 parole;
+- **il saldo somma a zero** e non torna indietro dopo una Resolution.
+
+Il simulatore deve includere un avversario che: omette `deps`, biforca `prev`, pubblica in ritardo, usa dispositivi rubati prima e dopo il blocco, e un relay che omette, riordina e torna a uno stato vecchio.
+
+## 18. Punti aperti e rischi noti
+
+| Tema | Stato |
+|---|---|
+| Correzioni dell'ottavo giro (C2, C3(1), I3 sui discendenti, K2(a), C8, tetto I2) | Scritte, mai riattaccate: primi casi per il simulatore |
+| Ordine del tetto di 4 dispositivi e spareggi per eventId (C3, K6) | Manipolabili da chi può generare molti eventi; il danno è recuperabile con la radice. Da rivedere |
+| Furto di un admin del proprietario prima del blocco | Può aggiungere e rimuovere membri finché non è bloccato; si rimedia con frontiera e Annul |
+| Gruppo di due | Nessun terzo testimone: il registro mostra chi ha scritto cosa, non chi ha ragione |
+| Vice, passaggio di proprietà, più relay, rotazione delle chiavi | Fuori dalla prima versione |
+| Riepiloghi periodici per storici lunghi | Non progettati |
+| Verifiche di libreria | Verifica Ed25519 rigorosa in libsodium; funzioni disponibili nella build standard di libsodium.js; keystore di Android, iOS e browser; derivazione della radice dalle 24 parole |
+| Anti-spam e moderazione della board pubblica | Fuori dal protocollo |
+| Revisione indipendente | Necessaria prima di gestire soldi veri |
+
+## 19. Cosa cambia rispetto alla 0.2
+
+| 0.2 | 0.3 | Perché |
+|---|---|---|
+| ACK firmati per dispositivo, prove di completamento, tombstone di consegna | Conservazione a scadenza, checkpoint, outbox chiuso dalla copertura di un altro utente | Stesso risultato pratico con molte meno regole; un dispositivo inattivo non blocca più la pulizia |
+| Tre relay in full mesh con federazione e anti-entropy | Un relay, nessun dialogo tra relay; i client ripubblicano | La federazione era la parte più costosa e meno necessaria |
+| Recipient snapshot e `recipientSetHash` | Wrap a tutti i dispositivi validi, senza elenco dei destinatari | Più semplice, meno metadati |
+| Clock di Lamport e version vector | `prev` per dispositivo e `deps` | Bastano, e non si possono truccare |
+| Cifratura: scelta aperta tra per-dispositivo e chiavi di gruppo | Chiave usa-e-getta per busta, sigillata per dispositivo | Nessuna gestione di chiavi di gruppo |
+| Certificati, revoca e recupero aperti | Catena d'identità, blocco definitivo con frontiera, 24 parole | §5 |
+| Membership "versionata", autorità aperta | Registro lineare del solo proprietario | §6 |
+| Eventi prodotti durante la finestra di revoca: politica aperta | Quarantena con conferma a mano | Ogni regola automatica provata è stata rotta |
+| Relay con tecnologia indicata | Immagine Docker, linguaggio non fissato | §15 |
+
+La review completa e il dettaglio dei giri di attacco sono nei documenti di lavoro del progetto ("Review del protocollo SaggiaDivisione" e "Soluzioni per il protocollo SaggiaDivisione").
