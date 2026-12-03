@@ -126,7 +126,8 @@ Lo stesso meccanismo protegge chi perde tutto: le spese sono legate al **posto n
 
 Tre precisazioni:
 
-- **Un posto non sparisce mai.** Se una persona esce o viene rimossa, il suo posto resta con il suo saldo, senza nessuno seduto sopra.
+- **Un posto non sparisce mai.** Se una persona viene rimossa, il suo posto resta con il suo saldo, senza nessuno seduto sopra.
+- **Chi esce da solo resta intestatario del posto finché il proprietario non lo libera.** L'app del proprietario glielo propone appena vede l'uscita. Fino a quel momento i pagamenti verso chi è uscito restano "da confermare" e non entrano nei saldi: nessuno può più confermarli al suo posto. È un limite dichiarato della prima versione.
 - **Se qualcuno viene sostituito a torto dal proprietario**, non può annullare la sostituzione da solo: deve chiedere al proprietario di rimetterlo al suo posto. Le sue voci scritte nel frattempo restano visibili, "in sospeso". È un limite del gruppo con un solo proprietario, che può comunque escludere chiunque.
 - **Il proprietario non può farlo per sé stesso.** Se è lui a perdere telefono e parole, vedi più sotto "Se il proprietario perde tutto".
 
@@ -137,6 +138,7 @@ Tre precisazioni:
 - **Persona rimossa dal gruppo.** Le spese che aveva inserito offline e che nessuno aveva ancora testimoniato finiscono "in sospeso" finché un altro membro del gruppo non le conferma.
 - **Due motivi insieme.** Se una spesa è in sospeso sia perché il telefono è stato bloccato sia perché la persona è stata rimossa, servono due conferme: quella del titolare (per il telefono) e quella di un altro membro (per la rimozione). Una non vale per l'altra.
 - **Confermare non crea posti.** Se una spesa confermata nomina una persona che nel gruppo non ha mai avuto un posto valido, resta "non applicabile" e fuori dai saldi finché il proprietario non crea quel posto o qualcuno non riscrive la spesa. Così non nasce mai un saldo intestato a nessuno.
+- **Se il proprietario toglie una persona usando due suoi dispositivi scollegati tra loro**, può capitare che le due serie di decisioni si contraddicano. Ne vale una sola; l'altra è "da rifare", e se dentro c'era una rimozione, quella rimozione non vale finché il proprietario non la ripete. Tutti i membri vengono avvisati.
 - **Chi cita non paga.** Se il telefono di Alice viene bloccato e una sua spesa finisce in sospeso, le spese che gli altri avevano scritto dopo averla vista restano valide.
 
 Perché la conferma a mano? Perché nessuna regola automatica ha retto agli attacchi: o permetteva di far sparire spese vere, o di farne comparire di false. La conferma non si può imbrogliare: chi conferma una spesa falsa avrebbe potuto inserirla lui stesso, e il suo nome resta comunque scritto accanto.

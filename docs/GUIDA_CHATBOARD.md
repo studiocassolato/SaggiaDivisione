@@ -125,7 +125,7 @@ Se una riga valida salta fuori più tardi, viene semplicemente aggiunta.
 
 Ogni board ha un **proprietario** che fa entrare e uscire le persone. La possibilità di nominare un vice arriverà dopo la prima versione.
 
-Per entrare: ricevi un invito da un membro, la tua app lascia sul relay una richiesta d'ingresso, il proprietario la approva, e da quel momento ricevi i messaggi nuovi e lo storico. Non serve essere online insieme al proprietario.
+Per entrare: ricevi un invito da un membro, la tua app lascia sul relay una richiesta d'ingresso, il proprietario la approva dopo aver controllato che il codice breve mostrato dalla sua app sia lo stesso che leggi tu sul tuo schermo (un invito può essere intercettato: il codice serve a non far entrare la persona sbagliata), e da quel momento ricevi i messaggi nuovi e lo storico. Non serve essere online insieme al proprietario.
 
 Quando una persona esce, restano validi i suoi messaggi che un altro membro aveva già ricevuto prima dell'uscita e a cui aveva fatto seguire qualcosa di suo (è questo che li "testimonia"). Gli altri finiscono "in sospeso" finché un membro non li conferma.
 
@@ -139,7 +139,8 @@ Quando una persona esce, restano validi i suoi messaggi che un altro membro avev
 | Qualcuno altera un messaggio in transito | La firma non torna più: scartato |
 | Il relay perde tutto | I dispositivi hanno le loro copie e ripubblicano |
 | Un telefono difettoso o manomesso scrive due righe diverse con lo stesso numero | Si tengono entrambe, il dispositivo viene segnalato, e i riepiloghi permettono a tutti di accorgersi di chi ha quale delle due |
-| Qualcuno usa una versione più nuova dell'app e scrive un tipo di riga che la tua non conosce | La tua app la conserva, ti avvisa che la chat potrebbe essere incompleta e ti chiede di aggiornare. Finché non aggiorni puoi leggere ma non scrivere in quella chat |
+| Il proprietario abilita nel gruppo un tipo di riga nuovo, e qualcuno lo usa prima che tu abbia aggiornato l'app | La tua app conserva la riga, ti avvisa che la chat potrebbe essere incompleta e ti chiede di aggiornare. Finché non aggiorni puoi leggere ma non scrivere in quella chat |
+| Qualcuno scrive un tipo di riga che il proprietario non ha abilitato | Non succede nulla: la riga resta lì senza effetti e nessuno viene messo in pausa. Solo il proprietario può introdurre novità nel gruppo |
 | Blocchi un tuo telefono rubato, e un amico aveva risposto a un messaggio scritto dal ladro | Il messaggio del ladro finisce in sospeso. La risposta del tuo amico resta valida: chi cita non paga per ciò che ha citato |
 | Tutti i dispositivi di tutti vanno persi | Lo storico è perso, salvo che qualcuno abbia un file di backup. Per questo conviene un backup o un dispositivo sempre acceso |
 

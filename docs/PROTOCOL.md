@@ -536,12 +536,6 @@ Oltre alle storie casuali si mantiene un catalogo permanente: **ogni difetto tro
 | T37 | Pagamento o annullamento su un posto senza titolare firmato con `auth` vecchio dopo che il posto ha ricevuto un titolare (§9.2) |
 | T38 | Leave seguito da AddMember di un altro utente sullo stesso posto, con e senza RemoveMember in mezzo (C10, M1) |
 | T39 | RemoveMember su ramo nullo: non ha effetto, tutti sono avvisati, il proprietario la rifà; fork creato da un dispositivo rubato e poi bloccato (C3) |
-| T47 | Posto con titolare, poi rimosso, poi riassegnato: pagamenti registrati in ciascuna fase, con `auth` attuale e vecchio (§9.2) |
-| T48 | Registrazione di pagamento verso un posto inesistente: esclusa, nessun saldo fantasma (§9.2) |
-| T49 | Conferma di pagamento firmata da un ex titolare e rilasciata con Accept: non vale come conferma (K3) |
-| T50 | Dispositivo principale rubato che prova a saltare il contatore della lista d'accesso (S1) |
-| T51 | Membro che pubblica migliaia di eventi senza contenuto o di eventi radice: i checkpoint restano entro il limite e non dichiarano coperture false (S5) |
-| T52 | Byte con una versione d'intestazione non ammessa dal registro: scartati da tutti; ammessa ma sconosciuta a un client vecchio: gruppo "da aggiornare" (E9) |
 | T40 | Evento del registro attaccato a un predecessore poi reso inefficace da un blocco (C3, C7) |
 | T41 | Versione che nomina un posto inesistente, poi riscritta citando le sue madri; poi il posto viene creato (§9.1) |
 | T42 | Accept (a) firmato da un dispositivo poi bloccato con frontiera successiva all'Accept (K3) |
@@ -549,6 +543,12 @@ Oltre alle storie casuali si mantiene un catalogo permanente: **ogni difetto tro
 | T44 | Blocco dell'unico dispositivo e poi recupero con le 24 parole: il manifest c'è ancora (S9) |
 | T45 | Relay che nasconde un BlockDevice: gli altri membri lo ridepositano e se lo scambiano (S5) |
 | T46 | Dispositivo recuperato senza registro: pubblica il checkpoint cifrato per la lista e riceve lo storico (S1, S7) |
+| T47 | Posto con titolare, poi rimosso, poi riassegnato: pagamenti registrati in ciascuna fase, con `auth` attuale e vecchio (§9.2) |
+| T48 | Registrazione di pagamento verso un posto inesistente: esclusa, nessun saldo fantasma (§9.2) |
+| T49 | Conferma di pagamento firmata da un ex titolare e rilasciata con Accept: non vale come conferma (K3) |
+| T50 | Dispositivo principale rubato che prova a saltare il contatore della lista d'accesso (S1) |
+| T51 | Membro che pubblica migliaia di eventi senza contenuto o di eventi radice: i checkpoint restano entro il limite e non dichiarano coperture false (S5) |
+| T52 | Byte con una versione d'intestazione non ammessa dal registro: scartati da tutti; ammessa ma sconosciuta a un client vecchio: gruppo "da aggiornare" (E9) |
 
 ## 18. Punti aperti e rischi noti
 
