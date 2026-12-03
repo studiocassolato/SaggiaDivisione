@@ -2,7 +2,7 @@
 
 SaggiaDivisione è un progetto per **dividere le spese con gli amici senza un server centrale**: ogni telefono tiene la propria copia dei conti, funziona anche senza rete, e le copie si allineano tra loro quando si ricollegano. Sì, serve anche per lo spritz.
 
-> **A che punto siamo.** In questa repo c'è **solo la progettazione**: documenti, nessun programma. Il protocollo è alla bozza 0.4 e **non è ancora stato verificato**. Non usarlo per soldi veri.
+> **A che punto siamo.** In questa repo c'è **solo la progettazione**: documenti, nessun programma. Il protocollo è alla bozza 0.5 e **non è ancora stato verificato**. Non usarlo per soldi veri.
 
 ## L'idea in tre righe
 
@@ -27,7 +27,7 @@ Le tre guide sono scritte senza gergo e si leggono in quest'ordine. Non serve co
 ```
 docs/
   PROTOCOL_OVERVIEW.md      sintesi del protocollo
-  PROTOCOL.md               specifica completa (bozza 0.4): è il documento che fa fede
+  PROTOCOL.md               specifica completa (bozza 0.5): è il documento che fa fede
   REGOLE_CONSOLIDATE.md     le stesse regole in forma compatta, in inglese
   GUIDA_AUTENTICAZIONE.md   guida semplice: identità, dispositivi, 24 parole
   GUIDA_CHATBOARD.md        guida semplice: messaggi, consegna, cancellazione
@@ -35,6 +35,8 @@ docs/
 reviews/
   2026-12-03-protocol-v0.3-review.md            review indipendente della bozza 0.3
   2026-12-03-protocol-v0.3-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
+  2026-12-04-protocol-v0.4-adversarial-review.md  review avversaria della bozza 0.4
+  2026-12-04-protocol-v0.4-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
 ```
 
 - **[PROTOCOL.md](docs/PROTOCOL.md)** è la fonte delle regole. Se un altro documento dice una cosa diversa, ha ragione questo.

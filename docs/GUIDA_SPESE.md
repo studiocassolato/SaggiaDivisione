@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.4 (§7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). **Le regole non sono ancora verificate** con test automatici.
+> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.5 (§7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). **Le regole non sono ancora verificate** con test automatici.
 
 ## L'idea in una frase
 
@@ -80,6 +80,10 @@ Per questo, quando Alice sta per confermare, l'app si accorge che esiste già un
 
 L'app non decide mai da sola che due righe uguali sono un doppione: due pagamenti veri possono avere lo stesso importo. Si limita a segnalare i "possibili doppioni".
 
+**Un caso che l'app non può risolvere da sola.** Alice, senza rete, segna "Bob mi ha dato 50 €" sia dal telefono sia dal computer. Sono due righe valide, firmate da chi riceve, e il registro conta 100 € finché qualcuno non interviene. L'app lo mostra a tutti e due come "possibile doppione", e lo tiene in evidenza finché uno dei due non collega le righe, non ne ritira una, o non dice che sono davvero due pagamenti. Il protocollo garantisce che una riga non conti due volte; non può sapere quanti pagamenti sono avvenuti nel mondo reale.
+
+**Se colleghi per sbaglio** due righe che erano pagamenti diversi, il collegamento non si scioglie: si ritira il pagamento e si riscrivono quelli veri.
+
 ### Se un pagamento è stato segnato per errore
 
 I pagamenti non si correggono: si ritirano e si riscrivono. Una delle due persone coinvolte può ritirare il pagamento, tutti ricevono la notifica, e il ritiro è definitivo. Se serviva solo cambiare l'importo, si segna un pagamento nuovo.
@@ -116,13 +120,14 @@ Così un conflitto non cambia mai i saldi in silenzio.
 
 ## Persone senza l'app
 
-Si può inserire nel gruppo "Zio Mario" anche se non ha installato nulla. È un **partecipante virtuale**: ha un posto nel gruppo e un saldo, ma nessuna chiave e nessun dispositivo. Siccome non può confermare nulla, un pagamento verso di lui conta appena qualcuno lo segna. Se un giorno installa l'app, il proprietario del gruppo collega quel posto alla sua identità, e tutti lo vedono.
+Si può inserire nel gruppo "Zio Mario" anche se non ha installato nulla. È un **partecipante virtuale**: ha un posto nel gruppo e un saldo, ma nessuna chiave e nessun dispositivo. Siccome non può confermare nulla, un pagamento verso di lui conta appena qualcuno lo segna. Se un giorno installa l'app, il proprietario del gruppo collega quel posto alla sua identità, e tutti lo vedono. I pagamenti già contati restano contati: Zio Mario non deve riconfermare il passato. Da quel momento, però, è lui a confermare i pagamenti nuovi.
 
 Lo stesso meccanismo protegge chi perde tutto: le spese sono legate al **posto nel gruppo**, non alla chiave. Se perdi telefono e frase di recupero, il proprietario ricollega il tuo posto alla tua nuova identità e i saldi restano.
 
-Due precisazioni:
+Tre precisazioni:
 
-- **Se qualcuno viene sostituito contro la sua volontà** e ha ancora le sue 24 parole, può annullare il ricollegamento. Le voci scritte nel frattempo dal sostituto finiscono "in sospeso".
+- **Un posto non sparisce mai.** Se una persona esce o viene rimossa, il suo posto resta con il suo saldo, senza nessuno seduto sopra.
+- **Se qualcuno viene sostituito a torto dal proprietario**, non può annullare la sostituzione da solo: deve chiedere al proprietario di rimetterlo al suo posto. Le sue voci scritte nel frattempo restano visibili, "in sospeso". È un limite del gruppo con un solo proprietario, che può comunque escludere chiunque.
 - **Il proprietario non può farlo per sé stesso.** Se è lui a perdere telefono e parole, vedi più sotto "Se il proprietario perde tutto".
 
 ## Quando qualcuno esce o perde il telefono
@@ -131,14 +136,16 @@ Due precisazioni:
 - **Telefono rubato.** Lo blocchi con le 24 parole (vedi la guida sull'autenticazione), indicando fin dove le sue voci sono buone. Le spese oltre quel punto finiscono **"in sospeso"**: visibili a tutti, ma fuori dai saldi finché non le confermi da un tuo dispositivo valido.
 - **Persona rimossa dal gruppo.** Le spese che aveva inserito offline e che nessuno aveva ancora testimoniato finiscono "in sospeso" finché un altro membro del gruppo non le conferma.
 - **Due motivi insieme.** Se una spesa è in sospeso sia perché il telefono è stato bloccato sia perché la persona è stata rimossa, servono due conferme: quella del titolare (per il telefono) e quella di un altro membro (per la rimozione). Una non vale per l'altra.
+- **Confermare non crea posti.** Se una spesa confermata nomina una persona che nel gruppo non ha mai avuto un posto valido, resta "non applicabile" e fuori dai saldi finché il proprietario non crea quel posto o qualcuno non riscrive la spesa. Così non nasce mai un saldo intestato a nessuno.
+- **Chi cita non paga.** Se il telefono di Alice viene bloccato e una sua spesa finisce in sospeso, le spese che gli altri avevano scritto dopo averla vista restano valide.
 
 Perché la conferma a mano? Perché nessuna regola automatica ha retto agli attacchi: o permetteva di far sparire spese vere, o di farne comparire di false. La conferma non si può imbrogliare: chi conferma una spesa falsa avrebbe potuto inserirla lui stesso, e il suo nome resta comunque scritto accanto.
 
 ## Cancellare dati personali
 
-Importi e quote non si cancellano: servono a far tornare i conti di tutti. Si possono invece cancellare davvero nome, foto, descrizioni, note e allegati: stanno in una parte separata di ogni riga, fatta apposta per poter essere distrutta senza toccare i conti. Dopo la cancellazione le spese restano, intestate a un posto anonimo nel gruppo.
+Importi e quote non si cancellano mai: servono a far tornare i conti di tutti. Nome, foto, descrizioni, note e allegati stanno invece in una parte separata di ogni riga, fatta apposta per poter essere distrutta senza toccare i conti.
 
-Come per i messaggi, la cancellazione avviene sui dispositivi che usano l'app normale; nessuno può obbligare un telefono manomesso a distruggere la sua copia.
+**Nella prima versione questa distruzione non è ancora attiva**: eliminare una descrizione la nasconde, ma i dati restano sui dispositivi. Il motivo è che una distruzione non si può disfare, e va accesa solo dopo aver provato che non possa essere usata da un telefono rubato per fare danni irreparabili. Quando sarà attiva varrà comunque un limite: nessuno può obbligare un telefono manomesso a distruggere la sua copia.
 
 ## Se il proprietario perde tutto
 
@@ -176,4 +183,4 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.4, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
