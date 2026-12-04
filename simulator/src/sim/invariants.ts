@@ -1,6 +1,7 @@
 // Le "regole d'oro": controlli fatti alla fine di ogni partita.
 // Ognuno restituisce un elenco di violazioni (vuoto = tutto bene).
 import { evalIdentity, evaluate, type GroupState } from '../core/evaluate.js';
+import { eventIdOf } from '../core/crypto.js';
 import type { Ev, Hash } from '../core/types.js';
 import { remedy, settle, type Story } from './story.js';
 import { Replica } from './world.js';
@@ -35,7 +36,13 @@ export function zeroSum(st: GroupState): string[] {
 export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
   const out: string[] = [];
   const byId = new Map<Hash, Ev>();
-  for (const e of evs) if (!byId.has(e.id)) byId.set(e.id, e);
+  for (const e of evs) if (e.id === eventIdOf(e.h) && !byId.has(e.id)) byId.set(e.id, e); // solo copie con l'id giusto
+  const userOfSigner = (e: Ev): string | undefined => {
+    const sg = e.h.signer;
+    if (sg?.kind === 'root') return sg.userId;
+    const ad = sg?.kind === 'device' ? byId.get(sg.deviceId) : undefined;
+    return ad && ad.h.family === 'identity' && ad.h.type === 'AddDevice' ? (ad.h.groupId ?? undefined) : undefined;
+  };
   const model = new Map<string, bigint>();
   const add = (cur: string, seat: string, d: bigint) => model.set(cur + '|' + seat, (model.get(cur + '|' + seat) ?? 0n) + d);
   for (const x of st.expenses) {
@@ -59,6 +66,20 @@ export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
     for (const r of live) { const q = byId.get(r)!.h.payload; if (q.from !== p.from || q.to !== p.to || q.amount !== p.amount || q.currency !== p.currency) out.push('PAGAMENTI: registrazioni diverse unite nello stesso pagamento'); }
     add(p.currency, p.from, BigInt(p.amount));
     add(p.currency, p.to, -BigInt(p.amount));
+    // chi riceve ha detto di sì (§9.2), deciso dagli eventi grezzi e non da `confirmed` del valutatore (red team R-16,
+    // review V7-12): una registrazione firmata da chi l'impronta indica su `to`, o una conferma firmata da lui;
+    // oppure il posto `to` allora era vuoto (posto mai assegnato, o posto rimasto vuoto e poi riassegnato)
+    const yes = pay.registrations.some((rid) => {
+      const R = byId.get(rid);
+      if (!R) return false;
+      const seen: unknown = R.h.payload?.seen;
+      const holder = Array.isArray(seen) ? (seen.find((x: any) => Array.isArray(x) && x[0] === R.h.payload.to) as any)?.[1] : undefined;
+      if (holder === undefined) return false;
+      if (holder === null) return true;
+      if (userOfSigner(R) === holder) return true;
+      return [...byId.values()].some((c) => c.h.type === 'PaymentConfirmed' && c.h.refs?.[0] === rid && userOfSigner(c) === holder);
+    });
+    if (!yes) out.push('PAGAMENTI: conta un pagamento che chi riceve non ha né registrato né confermato');
   }
   const got = new Map<string, bigint>();
   for (const [cur, m] of Object.entries(st.balances)) for (const [seat, val] of Object.entries(m)) got.set(cur + '|' + seat, BigInt(val));

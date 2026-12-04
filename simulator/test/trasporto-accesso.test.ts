@@ -99,8 +99,12 @@ describe('T30 molti eventi d\'identità: il primo blocco è sempre accettato (S0
     for (let i = 0; i < 8; i++) { const d = t.anna.addDevice(); nuovi.push(d); esiti.push(t.r1.depositIdentity(d.addDeviceEvent).ok); }
     // Anna ne aveva già depositati 2 questo mese: ne passano altri 6, poi basta
     expect(esiti).toEqual([true, true, true, true, true, true, false, false]);
-    // ogni telefono, anche il settimo che il relay non conosce, si può bloccare: il primo blocco passa sempre
-    for (const d of [t.a2, ...nuovi]) expect(t.r1.depositIdentity(t.anna.block(d)).ok, d.name).toBe(true);
+    // ogni telefono, anche il settimo che il relay non conosce, si può bloccare: il primo blocco passa sempre.
+    // Per un telefono che il relay non conosce, il blocco arriva insieme al suo AddDevice (il relay non tiene blocchi "di nessuno")
+    const ignoto = t.anna.block(nuovi[6]);
+    expect(t.r1.depositIdentity(ignoto)).toMatchObject({ ok: false, why: 'blocco di un dispositivo sconosciuto' });
+    for (const d of [t.a2, ...nuovi]) expect(t.r1.depositIdentity(d === nuovi[6] ? ignoto : t.anna.block(d), false, [d.addDeviceEvent]).ok, d.name).toBe(true);
+    expect(t.r1.depositIdentity(nuovi[6].addDeviceEvent).ok).toBe(true); // ora è bloccato: il suo AddDevice è innocuo e passa
     // blocchi ulteriori dello stesso telefono (servono solo ad aggiungere frontiere): 4 in 30 giorni
     const extra = [0, 1, 2, 3, 4].map(() => t.r1.depositIdentity(t.anna.block(t.a2)).ok);
     expect(extra).toEqual([true, true, true, true, false]);

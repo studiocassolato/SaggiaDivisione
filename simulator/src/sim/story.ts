@@ -93,8 +93,10 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
       if (!info) continue;
       const on = d.user.devices.find((x) => x !== d && !s.stolen.has(x));
       const withF = m.b % 2 === 0 && info.frontier !== null;
-      // una volta su cinque: "di questo telefono non accetto nulla" (frontiera = atto di nascita del gruppo)
-      const nothing = !withF && m.b % 5 === 1 && on !== undefined && on.state(g).exists;
+      // una volta su cinque: "di questo telefono non accetto nulla" (frontiera = atto di nascita del gruppo). Solo se il
+      // telefono non aveva scritto nulla di buono: altrimenti il rimedio con la frontiera vera non servirebbe più (I7,
+      // intersezione) e le verifiche sul rimedio non proverebbero niente (red team R-12)
+      const nothing = !withF && info.frontier === null && m.b % 5 === 1 && on !== undefined && on.state(g).exists;
       d.user.block(d, withF ? { [g]: info.frontier! } : nothing ? { [g]: on!.state(g).path[0] } : {}, on);
       if (withF) info.blockedWithFrontier = true;
       note(withF ? 'bloccato con frontiera' : nothing ? 'bloccato rifiutando tutto' : 'bloccato senza frontiera');
@@ -145,7 +147,7 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
         break;
       }
       case 12: { // registro: solo il proprietario, da un telefono "principale" senza lacune note
-        if (d.user !== owner || st.knownGaps.length) break;
+        if (d.user !== owner || st.registryGaps.length) break;
         // C3: niente anelli finché un telefono principale del proprietario è bloccato senza frontiera
         // per questo gruppo e ha firmato qualcosa qui (una frontiera successiva rimetterebbe in gioco i suoi anelli)
         const ident = evalIdentity(d.store.values());

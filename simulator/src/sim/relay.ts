@@ -4,7 +4,7 @@
 // Si può anche farlo comportare male (nascondere, tornare indietro, perdere tutto) per provare
 // che i telefoni se la cavano lo stesso.
 import { eventIdOf, groupIdOf, userIdOf, verify } from '../core/crypto.js';
-import { evalIdentity, type Identity } from '../core/evaluate.js';
+import { evalIdentity, shaped, wellFormed, type Identity } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash, Signer } from '../core/types.js';
 
@@ -43,6 +43,7 @@ export interface CheckpointBody {
   hasCreateGroup: boolean;
   heads: Record<Hash, Hash[]>; // per dispositivo autore: teste della catena possedute e valutate
   noErasable: Record<Hash, Hash[]>; // per dispositivo autore: eventi posseduti senza il testo dichiarato (max 8)
+  noErasableFrom?: Record<Hash, number>; // se ne mancano più di 8: dal `seq` del nono in poi, un evento che dichiara un testo non è coperto
   roots: { ids?: Hash[]; count: number; hash: Hash }; // eventi firmati da radici
   identity: Record<string, { count: number; hash: Hash }>; // per membro: riepilogo della catena d'identità
 }
@@ -70,10 +71,14 @@ interface State {
   mailboxes: Map<Hash, { env: Envelope; from: string; bytes: number }[]>;
   mailboxUsed: Map<string, number>;
   reservations: Map<Hash, { user: string; counter: number; at: number; last: number }>;
+  /** per casella: chi ha avuto l'ultimo turno e chi l'ha chiesto mentre era occupato */
+  turns: Map<Hash, { last: string; wanted: Record<string, number> }>;
   lapsed: Set<string>;
   requests: EntryRequest[];
   manifests: Map<string, Map<Hash, Manifest>>;
   waitingChains: Map<string, number>; // userId in sala d'attesa -> scadenza della richiesta
+  /** per gruppo, gli utenti che sono stati almeno una volta in una sua lista (S0: le loro catene restano utili al gruppo) */
+  everListed: Map<string, Set<string>>;
 }
 
 export class VirtualRelay {
@@ -98,7 +103,7 @@ export class VirtualRelay {
 
   private fresh(): State {
     return { identity: new Map(), idTimes: [], lists: new Map(), cards: new Map(), logs: new Map(), sent: [], checkpoints: new Map(), mailboxes: new Map(),
-      mailboxUsed: new Map(), reservations: new Map(), lapsed: new Set(), requests: [], manifests: new Map(), waitingChains: new Map() };
+      mailboxUsed: new Map(), reservations: new Map(), turns: new Map(), lapsed: new Set(), requests: [], manifests: new Map(), waitingChains: new Map(), everListed: new Map() };
   }
   snapshot(): unknown { return structuredClone(this.s); }
   /** il relay torna a uno stato vecchio (ripristino da un backup, o malafede) */
@@ -111,9 +116,17 @@ export class VirtualRelay {
   /** il relay perde davvero un evento d'identità (guasto) */
   loseIdentity(id: Hash) { for (const m of this.s.identity.values()) m.delete(id); }
   private userOfDevice(dev: Hash): string | undefined { return this.ident().devices.get(dev)?.userId; }
-  private knowsUser(u: string): boolean { return this.open || [...this.s.lists.values()].some((l) => l.users.includes(u)) || (this.s.waitingChains.get(u) ?? -1) >= this.clock.now; }
+  /** un ex membro resta "conosciuto": il blocco del telefono che gli hanno rubato mentre era nel gruppo deve
+   *  poter arrivare al gruppo anche dopo la sua uscita (review V7-08, red team R-15) */
+  private wasListed(u: string): boolean { return [...this.s.everListed.values()].some((x) => x.has(u)); }
+  private knowsUser(u: string): boolean { return this.open || [...this.s.lists.values()].some((l) => l.users.includes(u)) || this.wasListed(u) || (this.s.waitingChains.get(u) ?? -1) >= this.clock.now; }
 
-  depositIdentity(e: Ev, creating = false): Ok | Refusal {
+  /**
+   * `batch`: il resto della catena che il chiamante sta depositando insieme (sala d'attesa, prima lista, ripubblicazione).
+   * Serve perché un blocco si accetta solo se il relay conosce il dispositivo bloccato, e i blocchi si depositano per primi.
+   */
+  depositIdentity(e: Ev, creating = false, batch: Ev[] = []): Ok | Refusal {
+    if (!shaped(e) || !wellFormed(e.h)) return no('evento scritto male');
     const s = e.h.signer;
     if (e.h.family !== 'identity' || s.kind !== 'root' || userIdOf(s.rootPub) !== s.userId || e.h.groupId !== s.userId || !verify(s.rootPub, e.id, e.sig)) return no('non verifica sotto la radice di quell\'utente');
     if (e.id !== eventIdOf(e.h)) return no('identificativo che non corrisponde al contenuto');
@@ -121,19 +134,26 @@ export class VirtualRelay {
     const chain = this.s.identity.get(s.userId) ?? new Map<Hash, Ev>();
     if (chain.has(e.id) || this.hiddenIdentity.has(e.id)) return { ok: true }; // un relay in malafede dice "ricevuto" e continua a nasconderlo
     const since = this.clock.now - 30 * DAY;
+    // il relay conserva solo i tipi d'identità che conosce, nella forma giusta: niente "spazzatura" illimitata sulla catena (audit A-4.1.4b)
+    if (e.h.type !== 'AddDevice' && e.h.type !== 'BlockDevice') return no('tipo d\'identità sconosciuto a questo relay');
+    const now = evalIdentity([...chain.values()]);
+    const blocked = (dev?: Hash) => !!dev && (now.devices.get(dev)?.blocks.length ?? 0) > 0; // blocchi VERI, valutati come li valuta un client (audit A-4.1.4)
     if (e.h.type === 'AddDevice') {
+      if (!evalIdentity([e]).devices.has(e.id)) return no('AddDevice non valido');
       // il limite conta solo i dispositivi NON bloccati: l'AddDevice di un dispositivo già bloccato è innocuo e passa sempre.
       // Così chi ridiposita una catena lunga (sala d'attesa, relay che ha perso tutto) non resta fuori: deposita prima i blocchi.
-      const blocked = (dev?: Hash) => [...chain.values()].some((x) => x.h.type === 'BlockDevice' && x.h.refs[0] === dev);
-      if (!blocked(e.id)) {
+      const after = evalIdentity([...chain.values(), e]);
+      if (!after.devices.get(e.id)!.blocks.length) {
         if (this.s.idTimes.filter((t) => t.user === s.userId && t.kind === 'add' && t.at > since && !blocked(t.target)).length >= LIMITS.addDevicePer30d) return no('troppi AddDevice in 30 giorni');
         this.s.idTimes.push({ user: s.userId, kind: 'add', target: e.id, at: this.clock.now });
       }
-    } else if (e.h.type === 'BlockDevice') {
+    } else {
       const target = e.h.refs[0];
-      const already = [...chain.values()].some((x) => x.h.type === 'BlockDevice' && x.h.refs[0] === target);
+      // un blocco vale solo per un dispositivo che esiste: lo deve conoscere il relay, o deve arrivare nello stesso deposito
+      const add = chain.get(target) ?? batch.find((x) => x.id === target);
+      if (!add || !evalIdentity([add, e]).devices.get(target)?.blocks.length) return no('blocco di un dispositivo sconosciuto');
       // il PRIMO blocco di un dispositivo è sempre accettato, qualunque cosa sia successa prima
-      if (already) {
+      if (blocked(target) || [...chain.values()].some((x) => x.h.type === 'BlockDevice' && x.h.refs[0] === target)) {
         if (this.s.idTimes.filter((t) => t.kind === 'block+' && t.target === target && t.at > since).length >= LIMITS.extraBlocksPer30d) return no('troppi blocchi ulteriori in 30 giorni');
         this.s.idTimes.push({ user: s.userId, kind: 'block+', target, at: this.clock.now });
       }
@@ -147,7 +167,9 @@ export class VirtualRelay {
     if (!this.sknown(session)) return [];
     const me = this.userOfDevice(session.deviceId)!;
     const waiting = this.s.requests.some((r) => r.userId === user && this.s.lists.get(r.groupId)?.users.includes(me));
-    return me === user || this.open || this.coMembers(me, user) || waiting ? this.identityOf(user) : [];
+    // anche la catena di chi È STATO nella lista di un gruppo di cui chi legge fa parte ora
+    const exMate = [...this.s.lists.values()].some((l) => l.users.includes(me) && this.s.everListed.get(l.groupId)?.has(user));
+    return me === user || this.open || this.coMembers(me, user) || waiting || exMate ? this.identityOf(user) : [];
   }
   /** ...e la radice del titolare, firmando una challenge */
   readIdentityAsRoot(user: string, proof: { rootPub: string; nonce: string; sig: string }): Ev[] {
@@ -194,9 +216,11 @@ export class VirtualRelay {
     if (!cur && !this.knowsUser(card.creator)) {
       const before = this.s.identity.get(card.creator);
       const keep = before ? new Map(before) : undefined;
-      for (const e of chain) if (e.h.signer.kind === 'root' && e.h.signer.userId === card.creator) this.depositIdentity(e, true);
+      const times = this.s.idTimes.length; // anche i conteggi dei limiti tornano com'erano: un deposito rifiutato non consuma nulla (audit A-3.2)
+      const order = [...chain].sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
+      for (const e of order) if (e.h.signer.kind === 'root' && e.h.signer.userId === card.creator) this.depositIdentity(e, true, chain);
       const r = this.publishList2(l, cur, card);
-      if (!r.ok) { if (keep) this.s.identity.set(card.creator, keep); else this.s.identity.delete(card.creator); }
+      if (!r.ok) { if (keep) this.s.identity.set(card.creator, keep); else this.s.identity.delete(card.creator); this.s.idTimes.length = times; }
       return r;
     }
     return this.publishList2(l, cur, card);
@@ -209,7 +233,7 @@ export class VirtualRelay {
       if (l.signer.userId !== card.creator || userIdOf(l.signer.rootPub) !== card.creator || !verify(l.signer.rootPub, msg, l.sig)) return no('firma della radice non valida');
     } else {
       const d = id.devices.get(l.signer.deviceId);
-      if (!d || d.userId !== card.creator || d.role !== 'principal' || d.blocks.length || !verify(d.signPub, msg, l.sig)) return no('non firmata da un dispositivo principale valido del proprietario');
+      if (!d || d.userId !== card.creator || d.role !== 'principal' || id.access(l.signer.deviceId) !== 'active' || !verify(d.signPub, msg, l.sig)) return no('non firmata da un dispositivo principale valido del proprietario');
     }
     if (!cur) {
       if (l.counter !== 0 || l.prevHash !== null) return no('la prima lista ha contatore 0 e nessuna precedente');
@@ -221,6 +245,9 @@ export class VirtualRelay {
     }
     this.s.cards.set(l.groupId, card);
     this.s.lists.set(l.groupId, l);
+    const ever = this.s.everListed.get(l.groupId) ?? new Set<string>();
+    for (const u of l.users) ever.add(u);
+    this.s.everListed.set(l.groupId, ever);
     return { ok: true };
   }
 
@@ -230,9 +257,15 @@ export class VirtualRelay {
     for (const l of this.s.logs.values()) for (const e of l.entries) if (e.env && e.env.expiresAt <= this.clock.now) e.env = null; // resta l'hash, sparisce la busta
     for (const m of this.s.checkpoints.values()) for (const [k, c] of m) if (c.expiresAt <= this.clock.now) m.delete(k);
     this.s.requests = this.s.requests.filter((r) => r.expiresAt > this.clock.now);
+    // anche le buste nelle caselle scadono, e liberano la quota di chi le ha mandate (review V7-10)
+    for (const [target, box] of this.s.mailboxes) {
+      const keep = box.filter((x) => x.env.expiresAt > this.clock.now);
+      for (const x of box) if (x.env.expiresAt <= this.clock.now) { const k = `${x.from}|${target}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
+      if (keep.length) this.s.mailboxes.set(target, keep); else this.s.mailboxes.delete(target);
+    }
     const mm = LIMITS.manifestMonths * 30 * DAY;
     for (const m of this.s.manifests.values()) for (const [k, x] of m) if (x.writtenAt + mm <= this.clock.now) m.delete(k);
-    for (const [u, exp] of this.s.waitingChains) if (exp + 30 * DAY <= this.clock.now && !this.open && ![...this.s.lists.values()].some((l) => l.users.includes(u))) { this.s.waitingChains.delete(u); this.s.identity.delete(u); }
+    for (const [u, exp] of this.s.waitingChains) if (exp + 30 * DAY <= this.clock.now && !this.open && ![...this.s.lists.values()].some((l) => l.users.includes(u)) && !this.wasListed(u)) { this.s.waitingChains.delete(u); this.s.identity.delete(u); }
   }
   post(session: Session, env: Envelope): Ok | Refusal {
     if (!this.sok(session, env.groupId)) return no('accesso negato');
@@ -295,21 +328,38 @@ export class VirtualRelay {
     if (before && counter < before.counter) return no('richiesta più vecchia di quella in corso');
     const key = `${me}|${target}|${counter}`;
     const cur = this.s.reservations.get(target);
-    if (cur && cur.counter === counter && cur.user !== me) {
-      if (this.clock.now - cur.last >= LIMITS.reservationIdle) { this.s.lapsed.add(`${cur.user}|${target}|${counter}`); } // chi tace perde il turno
-      else if (this.clock.now - cur.at < LIMITS.reservationWait) return { ok: false, why: 'sta già rispondendo un altro', waitMs: Math.min(cur.at + LIMITS.reservationWait, cur.last + LIMITS.reservationIdle) - this.clock.now };
+    // il turno vale per la CASELLA, non per il contatore: chi lo tiene non lo rinnova passando a un contatore nuovo, e
+    // dopo 10 minuti (o 60 secondi di silenzio), se un altro l'ha chiesto, tocca all'altro (review V7-07, red team R-14)
+    const turn = this.s.turns.get(target);
+    const othersWaiting = !!turn && Object.entries(turn.wanted).some(([u, t]) => u !== me && this.clock.now - t < LIMITS.reservationWait);
+    if (cur && cur.user !== me) {
+      if (this.clock.now - cur.last >= LIMITS.reservationIdle) this.s.lapsed.add(`${cur.user}|${target}|${cur.counter}`); // chi tace perde il turno
+      else if (this.clock.now - cur.at < LIMITS.reservationWait) {
+        if (turn) turn.wanted[me] = this.clock.now;
+        return { ok: false, why: 'sta già rispondendo un altro', waitMs: Math.min(cur.at + LIMITS.reservationWait, cur.last + LIMITS.reservationIdle) - this.clock.now };
+      }
     }
-    if (cur && cur.counter === counter && cur.user === me) {
-      if (this.clock.now - cur.last >= LIMITS.reservationIdle) { this.s.lapsed.add(key); this.s.reservations.delete(target); return no('prenotazione decaduta: non si può ripetere per lo stesso contatore'); }
-      return { ok: true };
+    if (cur && cur.user === me) {
+      const idle = this.clock.now - cur.last >= LIMITS.reservationIdle;
+      if (idle) { this.s.lapsed.add(`${me}|${target}|${cur.counter}`); this.s.reservations.delete(target); if (cur.counter === counter) return no('prenotazione decaduta: non si può ripetere per lo stesso contatore'); }
+      else if (this.clock.now - cur.at >= LIMITS.reservationWait && othersWaiting) { this.s.reservations.delete(target); return no('turno finito: ora tocca a un altro'); }
+      else {
+        if (this.clock.now - cur.at >= LIMITS.reservationWait) cur.at = this.clock.now; // nessun altro aspetta: il turno si rinnova
+        if (counter > cur.counter) cur.counter = counter;
+        cur.last = this.clock.now;
+        return { ok: true };
+      }
     }
     if (this.s.lapsed.has(key)) return no('prenotazione decaduta: non si può ripetere per lo stesso contatore');
+    if (turn && turn.last === me && othersWaiting) return no('turno finito: ora tocca a un altro');
+    this.s.turns.set(target, { last: me, wanted: {} });
     this.s.reservations.set(target, { user: me, counter, at: this.clock.now, last: this.clock.now });
     return { ok: true };
   }
   postMailbox(session: Session, target: Hash, env: Envelope): Ok | Refusal {
     const me = this.userOfDevice(session.deviceId), tu = this.userOfDevice(target);
     if (!me || !tu || !this.sany(session) || !this.coMembers(me, tu)) return no('casella scrivibile solo dai co-membri');
+    this.expire();
     if (env.sender !== session.deviceId) return no('il mittente dichiarato non è il dispositivo autenticato');
     if (env.expiresAt <= this.clock.now || env.expiresAt > this.clock.now + LIMITS.envelopeMaxDays * DAY) return no('scadenza fuori dai limiti');
     if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
@@ -327,6 +377,7 @@ export class VirtualRelay {
   /** La propria casella si può sempre svuotare, anche se non si è più in nessuna lista: è così che arriva l'avviso di rimozione. */
   takeMailbox(session: Session): Envelope[] {
     if (!this.sknown(session)) return [];
+    this.expire();
     const box = this.s.mailboxes.get(session.deviceId) ?? [];
     this.s.mailboxes.delete(session.deviceId);
     for (const x of box) { const k = `${x.from}|${session.deviceId}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
@@ -357,8 +408,9 @@ export class VirtualRelay {
     // deposito la catena (blocchi per primi: vedi il limite sugli AddDevice); se qualcosa non va, torno com'ero
     const before = this.s.identity.get(s0.userId);
     const keep = before ? new Map(before) : undefined;
-    const undo = (why: string) => { if (keep) this.s.identity.set(s0.userId, keep); else this.s.identity.delete(s0.userId); return no(why); };
-    for (const e of [...chain].sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'))) { const r = this.depositIdentity(e, true); if (!r.ok) return undo(r.why); }
+    const times = this.s.idTimes.length;
+    const undo = (why: string) => { if (keep) this.s.identity.set(s0.userId, keep); else this.s.identity.delete(s0.userId); this.s.idTimes.length = times; return no(why); };
+    for (const e of [...chain].sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'))) { const r = this.depositIdentity(e, true, chain); if (!r.ok) return undo(r.why); }
     const nd = this.ident().devices.get(deviceId);
     if (!nd || nd.userId !== s0.userId) return undo('il dispositivo non appartiene a quella identità');
     if (!verify(nd.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return undo('manca la prova di possesso della chiave del dispositivo');
@@ -375,7 +427,7 @@ export class VirtualRelay {
   putManifest(m: Manifest, proof: { nonce: string; sig: string }): Ok | Refusal {
     const id = this.ident();
     const d = id.devices.get(m.device);
-    if (!d || d.userId !== m.user || d.blocks.length || !verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return no('dispositivo non valido');
+    if (!d || d.userId !== m.user || id.access(m.device) !== 'active' || !verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return no('dispositivo non valido');
     m = { ...m, writtenAt: this.clock.now }; // la data la mette il relay, non chi scrive
     if (!this.knowsUser(m.user)) return no('questo relay non accetta manifest di utenti sconosciuti');
     if (canon(m).length > LIMITS.manifestBytes) return no('manifest troppo grande');
