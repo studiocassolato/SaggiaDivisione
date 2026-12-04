@@ -13,7 +13,7 @@ cd simulator
 npm install
 npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa un minuto, 251 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
-npm run fuzz:rete # 2.000 partite sulla rete con un relay che si comporta male (circa 25 minuti)
+npm run fuzz:rete # 2.000 partite sulla rete: membri che cambiano, due relay, relay che si comporta male (circa 45 minuti nel cloud). NO_SHRINK=1 per fermarsi subito al primo errore senza ridurlo
 npm run typecheck
 ```
 
