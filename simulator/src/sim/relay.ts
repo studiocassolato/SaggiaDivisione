@@ -265,7 +265,9 @@ export class VirtualRelay {
     for (const u of l.users) ever.add(u);
     // gli ex membri dichiarati dal proprietario: dopo una perdita dati il relay non li dimentica (review P-05)
     const j = this.s.joined.get(l.groupId) ?? new Set<string>();
-    for (const u of l.former ?? []) if (typeof u === 'string') { ever.add(u); j.add(u); }
+    // gli ex membri possono depositare la propria catena (S0), ma non contano come "entrati davvero": una lista la
+    // scrive chiunque crei un gruppo, e non deve aprire a un estraneo identità e caselle di altri (verifica NUOVO-01)
+    for (const u of l.former ?? []) if (typeof u === 'string') ever.add(u);
     this.s.everListed.set(l.groupId, ever);
     this.s.joined.set(l.groupId, j);
     return { ok: true };
@@ -349,7 +351,8 @@ export class VirtualRelay {
     // terrebbe la casella prenotata per sempre (attacco T-01)
     const before = this.s.reservations.get(target);
     const expired = !!before && (this.clock.now - before.last >= LIMITS.reservationIdle || this.clock.now - before.at >= LIMITS.reservationWait);
-    if (before && counter < before.counter && !expired) return no('richiesta più vecchia di quella in corso');
+    // anche chi viene respinto qui risulta in coda: un contatore gonfiato non deve togliere agli altri il diritto al turno (verifica NUOVO-02)
+    if (before && counter < before.counter && !expired) { const tw = this.s.turns.get(target); if (tw && me) tw.wanted[me] = this.clock.now; return no('richiesta più vecchia di quella in corso'); }
     const key = `${me}|${target}|${counter}`;
     const cur = this.s.reservations.get(target);
     // il turno vale per la CASELLA, non per il contatore: chi lo tiene non lo rinnova passando a un contatore nuovo, e
@@ -372,7 +375,8 @@ export class VirtualRelay {
       else {
         if (this.clock.now - cur.at >= LIMITS.reservationWait) cur.at = this.clock.now; // nessun altro aspetta: il turno si rinnova
         if (counter > cur.counter) cur.counter = counter;
-        cur.last = this.clock.now;
+        // rinnovare la prenotazione non conta come "rispondere": il silenzio si misura dalle buste (postMailbox), così chi
+        // si limita a prenotare senza mandare nulla perde il turno dopo 60 secondi (verifica NUOVO-02)
         return { ok: true };
       }
     }
@@ -387,7 +391,8 @@ export class VirtualRelay {
     if (!me || !tu || !this.sany(session) || !this.coMembers(me, tu)) return no('casella scrivibile solo dai co-membri');
     this.expire();
     if (env.sender !== session.deviceId) return no('il mittente dichiarato non è il dispositivo autenticato');
-    if (typeof env.ttl !== 'number' || !(env.ttl > 0 && env.ttl <= LIMITS.envelopeMaxDays * DAY)) return no('scadenza fuori dai limiti');
+    // stesse verifiche di S2: almeno 7 giorni, al massimo 90 (verifica NUOVO-09)
+    if (typeof env.ttl !== 'number' || !(env.ttl >= LIMITS.envelopeMinDays * DAY && env.ttl <= LIMITS.envelopeMaxDays * DAY)) return no('scadenza fuori dai limiti');
     if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
     const bytes = canon(env.event).length;
     const k = `${me}|${target}`;
@@ -446,7 +451,9 @@ export class VirtualRelay {
     if (!verify(nd.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return undo('manca la prova di possesso della chiave del dispositivo');
     if (![...this.s.lists.values()].some((x) => x.users.includes(s0.userId))) this.s.waitingChains.set(s0.userId, Math.max(inv.expiresAt, this.s.waitingChains.get(s0.userId) ?? 0));
     if (again) { again.deviceId = deviceId; return { ok: true }; }
-    this.s.requests.push({ groupId: inv.groupId, inviteId: inv.id, inviter: d.userId, userId: s0.userId, deviceId, expiresAt: inv.expiresAt });
+    // la richiesta scade con il suo invito, con la stessa tolleranza sull'orologio: accettata nei 5 minuti di tolleranza, non
+    // deve sparire prima che il proprietario la veda (verifica NUOVO-09)
+    this.s.requests.push({ groupId: inv.groupId, inviteId: inv.id, inviter: d.userId, userId: s0.userId, deviceId, expiresAt: inv.expiresAt + LIMITS.clockSkew });
     return { ok: true };
   }
   requests(session: Session, g: string): EntryRequest[] { this.expire(); return this.sok(session, g) ? this.s.requests.filter((r) => r.groupId === g) : []; }

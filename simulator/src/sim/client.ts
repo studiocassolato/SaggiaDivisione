@@ -1,7 +1,7 @@
 // Il TELEFONO visto dal lato della rete: cosa fa un client onesto con il relay (§10, §12, §13).
 // Usa le regole del nucleo (evaluate) per sapere chi è membro; il relay non decide mai nulla.
 import { eventIdOf, groupIdOf, verify } from '../core/crypto.js';
-import { evalIdentity, identityKind, shaped, type GroupState } from '../core/evaluate.js';
+import { MAX_MEMBERS, evalIdentity, identityKind, shaped, type GroupState } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash } from '../core/types.js';
 import { DAY, LIMITS, VirtualRelay, Clock, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
@@ -184,6 +184,15 @@ export class Phone {
     const ids = new Set<string>([...(st.exists ? st.relays : []), ...(this.hints.get(g) ?? [])]);
     return [...ids].map((id) => this.net.get(id)).filter((r): r is VirtualRelay => !!r);
   }
+  /**
+   * I relay su cui SCRIVO (scheda, lista, identità, eventi): per un gruppo che conosco sono solo quelli del registro.
+   * I relay di un invito servono solo a leggere e a lasciare il mio riepilogo: un membro non può farmi pubblicare
+   * scheda, lista e catene su un relay che il proprietario non ha mai messo nel registro (audit NUOVO-03).
+   */
+  ownRelays(g: string): VirtualRelay[] {
+    const st = this.st(g);
+    return st.exists ? this.relaysOf(g).filter((r) => st.relays.includes(r.id)) : this.relaysOf(g);
+  }
   /** I wrap vanno a TUTTI i dispositivi attivi dei membri attuali secondo il MIO registro, mai secondo la lista del relay. */
   recipients(g: string): Hash[] {
     const st = this.st(g);
@@ -205,6 +214,7 @@ export class Phone {
 
   /** identità: deposito ciò che il relay non ha (anche un blocco che il relay ha "perso") e prendo ciò che manca a me */
   syncIdentity(g: string) {
+    const own = new Set(this.ownRelays(g).map((r) => r.id));
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
       const users = new Set<string>([this.user.userId, ...(r.readList(s, g)?.users ?? [])]);
@@ -215,7 +225,7 @@ export class Phone {
         const mine = chainOf(this.d.store, u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
         const theirs = r.readIdentity(s, u);
         const have = new Set(theirs.map((e) => e.id));
-        for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e, false, mine);
+        if (own.has(r.id)) for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e, false, mine);
         for (const e of theirs) this.incoming(e);
       }
     }
@@ -238,7 +248,7 @@ export class Phone {
   push(g: string) {
     const wraps = this.recipients(g);
     if (!wraps.length) return;
-    for (const r of this.relaysOf(g)) {
+    for (const r of this.ownRelays(g)) {
       const s = this.sess(r);
       if (!s.ok(g)) continue;
       for (const e of this.outbox(g)) {
@@ -381,7 +391,7 @@ export class Phone {
     const mineId: Record<string, Ev[]> = {};
     for (const u of identityUsers(st))
       mineId[u] = chainOf(this.d.store, u).sort((a, b) => (a.id < b.id ? -1 : 1));
-    for (const r of this.relaysOf(g)) {
+    for (const r of this.ownRelays(g)) {
       const s = this.sess(r);
       if (!s.ok(g)) continue;
       for (const c of this.validCps(g)) {
@@ -437,7 +447,8 @@ export class Phone {
     // dice che mi manca qualcosa anche quando il riepilogo non elenca gli id (review P-04, red team RTC-23)
     const myRoots = rootSummary(this.d.store, g, st);
     const myId = (u: string) => { const ids = chainOf(this.d.store, u).map((e) => e.id).sort(); return { count: ids.length, hash: H('ids', ...ids) }; };
-    const ahead = (his: { count: number; hash: string }, mine: { count: number; hash: string }) => his.hash !== mine.hash && his.count >= mine.count;
+    // qualunque differenza conta: una fonte con MENO eventi può avere proprio quello che manca a me (audit NUOVO-05)
+    const ahead = (his: { count: number; hash: string }, mine: { count: number; hash: string }) => his.hash !== mine.hash;
     const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h)))
       || (c.body.roots.ids ? c.body.roots.ids.some((h) => !this.d.store.has(h)) : ahead(c.body.roots, myRoots))
       || Object.entries(c.body.identity).some(([u, sum]) => ahead(sum, myId(u))));
@@ -451,13 +462,14 @@ export class Phone {
   /** la lista ricavata dal MIO registro: chi occupa un posto nel punto più recente */
   private wantedUsers(st: GroupState): string[] { return [...new Set([...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u))].sort(); }
   /** Pubblica la lista. Una lista che TOGLIE utenti parte solo con una conferma esplicita del proprietario. */
-  publishList(g: string, o: { confirmRemovals?: boolean; root?: User; counter?: number; users?: string[] } = {}): { ok: boolean; why?: string } {
+  publishList(g: string, o: { confirmRemovals?: boolean; root?: User; counter?: number; users?: string[]; keepListed?: boolean } = {}): { ok: boolean; why?: string } {
     const st = this.st(g);
     let all = true;
     let why: string | undefined;
-    for (const r of this.relaysOf(g)) {
+    for (const r of this.ownRelays(g)) {
       const cur = r.readList(this.sess(r), g);
-      const users = o.users ?? this.wantedUsers(st);
+      // keepListed: aggiunge chi manca e lascia per ora chi c'è, relay per relay (audit TEL-05, NUOVO-06)
+      const users = o.users ?? (o.keepListed ? [...new Set([...(cur?.users ?? []), ...this.wantedUsers(st)])].sort() : this.wantedUsers(st));
       if (cur && cur.users.some((u) => !users.includes(u)) && !o.confirmRemovals) { this.alert('la lista corretta toglierebbe utenti: serve la conferma del proprietario'); all = false; why = 'serve conferma'; continue; }
       const cg = findCreateGroup(this.d.store, g);
       const l: AccessList = {
@@ -515,7 +527,7 @@ export class Phone {
   listDiff(g: string): { entering: string[]; leaving: string[] } {
     const want = this.wantedUsers(this.st(g));
     const entering = new Set<string>(), leaving = new Set<string>();
-    for (const r of this.relaysOf(g)) {
+    for (const r of this.ownRelays(g)) {
       const cur = r.readList(this.sess(r), g)?.users ?? [];
       for (const u of want) if (!cur.includes(u)) entering.add(u);
       for (const u of cur) if (!want.includes(u)) leaving.add(u);
@@ -534,7 +546,8 @@ export class Phone {
   followInvite(inv: Invite): boolean {
     const st = this.st(inv.groupId), id = this.ident();
     const dv = id.devices.get(inv.signer);
-    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt + LIMITS.clockSkew <= this.now() || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
+    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt + LIMITS.clockSkew <= this.now()
+      || inv.expiresAt > this.now() + LIMITS.inviteMaxDays * DAY + LIMITS.clockSkew || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
     return true;
   }
@@ -543,7 +556,7 @@ export class Phone {
     const st = this.st(g);
     if (!st.exists) return;
     const iAmOwnerMain = this.user.userId === st.owner && this.ident().devices.get(this.me)?.role === 'principal' && this.ident().access(this.me) === 'active';
-    for (const r of this.relaysOf(g)) {
+    for (const r of this.ownRelays(g)) {
       const l = r.readList(this.sess(r), g);
       if (!l) {
         // il relay ha perso tutto (o è nuovo): il telefono del proprietario rimette scheda e lista
@@ -601,16 +614,18 @@ export class Phone {
   }
   pendingRequests(g: string): (EntryRequest & { code: string })[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)).map((q) => ({ ...q, code: Phone.codeOf(q.userId) })); }
   /** il proprietario ammette: legge dal relay la catena d'identità di chi chiede, firma l'AddMember e pubblica la nuova lista */
-  admit(g: string, req: EntryRequest, memberId: string) {
+  admit(g: string, req: EntryRequest, memberId: string): { ok: boolean; why?: string } {
+    const st0 = this.st(g);
+    // con anelli del registro in attesa non si firma un ingresso (C3, E6); a gruppo pieno l'ingresso non avrebbe effetto (C10)
+    if (!st0.exists || st0.registryGaps.length) return { ok: false, why: 'registro con lacune: prima va completato' };
+    if ([...st0.seats.values()].filter((x) => x.holder).length >= MAX_MEMBERS) return { ok: false, why: 'gruppo pieno' };
     for (const r of this.relaysOf(g)) for (const e of r.readIdentity(this.sess(r), req.userId)) this.d.add(e);
     this.signed(g, () => this.d.addMember(g, memberId, { userId: req.userId } as User));
+    if (!this.st(g).currentMembers.includes(req.userId)) return { ok: false, why: 'ingresso senza effetto' };
     // S8.2: AddMember E nuova lista. Se c'è una rimozione non ancora confermata, la lista intera non parte: allora
     // pubblico intanto una lista che AGGIUNGE il nuovo membro e lascia per ora chi è in uscita (audit TEL-05)
     let res = this.publishList(g);
-    if (!res.ok) {
-      const cur = this.relaysOf(g).map((r) => r.readList(this.sess(r), g)).find((l) => !!l);
-      if (cur) res = this.publishList(g, { users: [...new Set([...cur.users, ...this.st(g).currentMembers])].sort() });
-    }
+    if (!res.ok) res = this.publishList(g, { keepListed: true });
     this.push(g);
     return res;
   }
@@ -619,7 +634,7 @@ export class Phone {
     const st = this.st(g);
     if (st.exists && st.currentMembers.includes(this.user.userId)) return st.toUpdate.length === 0;
     const cg = findCreateGroup(this.d.store, g);
-    return !!cg && signerDevice(cg) === this.me && !st.currentMembers.length;
+    return st.exists && !!cg && signerDevice(cg) === this.me && !st.currentMembers.length;
   }
   /** un membro non firma né pubblica nulla finché non ha valutato il proprio AddMember efficace */
   canSign(g: string): boolean { const st = this.st(g); return st.exists && st.currentMembers.includes(this.user.userId) && !this.noSign.has(g) && st.toUpdate.length === 0; }
