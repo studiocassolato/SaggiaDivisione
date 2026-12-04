@@ -16,6 +16,8 @@ export interface Story {
   stolen: Map<Device, { frontier: Hash | null; blockedWithFrontier: boolean }>;
   thiefEvents: Set<Hash>;
   hidden: Ev[]; // eventi che il ladro tiene nascosti fino alla fine
+  /** per ogni voce onesta: la decisione del registro che, quando è stata scritta, rendeva membro il suo autore */
+  grant: Map<Hash, Hash>;
   log: string[];
 }
 
@@ -38,7 +40,7 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
   owner.devices[0].addMember(g, 'mX'); // un posto senza app
   w.syncAll();
 
-  const s: Story = { w, g, owner, devices, stolen: new Map(), thiefEvents: new Set(), hidden: [], log: [] };
+  const s: Story = { w, g, owner, devices, stolen: new Map(), thiefEvents: new Set(), hidden: [], grant: new Map(), log: [] };
   let seatN = 0;
   const amounts = [100, 250, 999, 1, 100000];
 
@@ -102,7 +104,7 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
       if (!st.exists || m.k < 20) continue;
       const hide = m.d % 4 === 0;
       const o: any = { detached: hide };
-      if (m.c % 3 === 1) { o.auth = pick(st.path, m.d)!; o.deps = []; } // auth vecchio, deps omesse
+      if (m.c % 3 === 1) { o.auth = pick(st.path, m.d)!; if (m.b % 2) o.deps = []; } // auth vecchio; deps omesse oppure complete ("so tutto")
       if (m.c % 5 === 2) o.prev = s.stolen.get(d)!.frontier; // fork dal punto del furto
       const seat = mySeat(d, st) ?? pick(seats, m.b)!;
       let e: Ev | undefined;
@@ -124,6 +126,8 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
     if (!honestCan(d, st)) continue;
     const seat = mySeat(d, st)!;
     const amount = pick(amounts, m.c)!;
+    const before = d.last.get(g);
+    const iv = st.intervals.find((x) => x.user === d.user.userId && x.end === null);
     switch (m.k) {
       case 0: d.expense(g, pick(seats, m.b)!, amount, split(seats.slice(m.d % seats.length).concat(seats), amount, m.d), m.c % 7 === 0 ? 'JPY' : 'EUR'); note('spesa'); break;
       case 1: { const x = pick(st.expenses.filter((e) => e.heads.length), m.b); if (!x) break; const mothers = m.d % 3 === 0 ? [pick(x.heads, m.c)!] : x.heads.slice(0, 16); d.editExpense(g, mothers, seat, amount, split(seats, amount, m.d)); note('modifica spesa'); break; }
@@ -157,6 +161,8 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
       }
       case 16: if (d.user !== owner && m.b % 4 === 0) { d.leave(g); note('Leave'); } break;
     }
+    const after = d.last.get(g);
+    if (after && after !== before && after.h.family === 'members' && iv) s.grant.set(after.id, st.path[iv.start]);
   }
   return s;
 }

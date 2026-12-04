@@ -1,6 +1,6 @@
 # SaggiaDivisione — Il protocollo in breve
 
-*Overview tecnica · bozza 0.5 · 4 dicembre 2026*
+*Overview tecnica · bozza 0.6 · 4 dicembre 2026*
 
 ## Un sistema distribuito, senza un server centrale obbligatorio
 
@@ -46,7 +46,12 @@ Ogni replica ricalcola lo stato da zero, a strati: quali dispositivi esistono, c
 
 ## Gruppi
 
-Nella prima versione ogni gruppo ha **un solo proprietario**, chi lo crea. Solo lui aggiunge e rimuove membri, in un registro lineare. Non ci sono vice né passaggi di proprietà. Se il proprietario perde tutto, il gruppo resta leggibile e utilizzabile ma non più amministrabile: i saldi si riportano in un gruppo nuovo.
+Nella prima versione ogni gruppo ha **un solo proprietario**, chi lo crea. Solo lui aggiunge e rimuove membri, in un registro lineare: una fila di decisioni, ognuna attaccata alla precedente. Non ci sono vice né passaggi di proprietà. Se il proprietario perde tutto, il gruppo resta leggibile e utilizzabile ma non più amministrabile: i saldi si riportano in un gruppo nuovo.
+
+Due regole tengono in ordine il registro anche quando un telefono del proprietario viene rubato (sono la novità della 0.6):
+
+- **Chi sapeva viene dopo.** Se due decisioni risultano attaccate allo stesso punto, si guarda se una è stata scritta sapendo dell'altra: in quel caso non sono rivali, la seconda viene semplicemente dopo. Solo due decisioni prese davvero in contemporanea si contendono il posto, e la perdente va rifatta. Così, bloccato il telefono rubato, le decisioni oneste si rimettono in fila da sole.
+- **Le decisioni dicono "chi", non solo "quale posto".** "Tolgo Sam dal posto 3" non fa nulla se, tolte di mezzo le mosse del ladro, sul posto 3 c'è Bruno. Allo stesso modo una spesa ricorda chi occupava i posti che nomina: se dopo il blocco non coincidono, esce dai conti con un avviso e va riscritta, invece di passare in silenzio a un'altra persona.
 
 ## "In sospeso" invece di annullare
 
@@ -72,8 +77,12 @@ Client in TypeScript, React e Capacitor, con SQLite e libsodium. Il nucleo delle
 
 ## A che punto siamo
 
-**Niente di tutto questo è verificato.** Il protocollo è passato per più review esterne, tutte fatte leggendo i documenti. Quella sulla 0.3 ha portato alla 0.4, che ha semplificato la parte sui dispositivi togliendo regole. Quelle sulla 0.4 hanno portato alla 0.5, che non riscrive nulla: corregge punti precisi e rimanda due funzioni (la cancellazione fisica e l'annullamento di un ricollegamento) perché complicavano più di quanto servissero.
+**Non è una dimostrazione, ma non è più solo carta.** Fino alla 0.5 il protocollo era passato solo per review fatte leggendo i documenti. Ora le regole su identità, registro, membri, voci in sospeso, spese, pagamenti e chat esistono come **programma**, e un **simulatore** le fa "giocare" su decine di migliaia di storie casuali, con un avversario che nasconde ciò che sa, si contraddice, pubblica in ritardo e ruba telefoni.
 
-Il passo successivo non è altra carta ma un **simulatore**: il nucleo delle regole eseguito su migliaia di storie casuali, con un avversario che nasconde ciò che sa, si contraddice e pubblica in ritardo, più un catalogo di casi che cresce a ogni difetto trovato. Viene prima della chatboard. Prima di gestire soldi veri serve anche un audit crittografico indipendente.
+Il simulatore ha trovato nella 0.5 un difetto serio che le letture non avevano visto: dopo il furto e il blocco di un telefono del proprietario, il gruppo poteva ritrovarsi senza membri. La 0.6 lo corregge. La correzione è stata poi attaccata apposta da due revisori, con il simulatore come giudice; hanno trovato altri casi (una spesa o una rimozione onesta che dopo il blocco colpiva la persona sbagliata), corretti anche quelli. Tutto è raccontato senza gergo in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md).
+
+Cosa manca: il simulatore non copre ancora la consegna (relay, buste, inviti), le ultime due correzioni non sono state riattaccate, e prima di gestire soldi veri serve un audit crittografico indipendente. Dopo vengono il relay, la chatboard e l'app delle spese.
+
+Se ti chiedi perché tutta questa fatica invece di un normale server con un database: [PRO_E_CONTRO.md](PRO_E_CONTRO.md).
 
 La specifica è in [PROTOCOL.md](PROTOCOL.md); le review e le decisioni prese su ciascuna sono in [reviews/](../reviews/). Le spiegazioni senza gergo sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md), [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md) e [GUIDA_SPESE.md](GUIDA_SPESE.md).

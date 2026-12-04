@@ -6,6 +6,7 @@ import { expect, test } from 'vitest';
 import { bal, suspended, trio, view } from './helpers.js';
 
 test('R1 il ladro fa rifare una decisione; dopo il blocco la decisione rifatta e l\'originale si scontrano', () => {
+  experiments.c3 = 'spec'; // la vecchia regola di spareggio della 0.5
   const { w, g, anna, a1, a2, c1 } = trio();
   const dario = w.user('dario'); const d1 = dario.addDevice();
   const frontier = a2.msg(g, 'ultimo evento vero di a2');
@@ -39,9 +40,11 @@ test('R1 il ladro fa rifare una decisione; dopo il blocco la decisione rifatta e
   // giudicata nel punto precedente, dove Dario non era ancora membro, e finisce in sospeso.
   expect(suspended(c1, g, e.id)).toBe('c');
   expect(bal(c1, g)).toEqual({});
-  // Non è persa: un altro membro la conferma a mano.
+  // Con le regole 0.6 sui posti, la conferma a mano toglie il sospeso ma la voce resta fuori dai conti:
+  // nel punto in cui viene giudicata il posto mD non esisteva ancora. Va riscritta.
   c1.accept(g, e.id); w.syncAll();
-  expect(bal(a1, g)).toEqual({ mA: '-300', mD: '300' });
+  expect(suspended(a1, g, e.id)).toBe('');
+  expect(bal(a1, g)).toEqual({});
 });
 
 // --- R1 trovato anche dalle partite a caso (partita numero 4581, ridotta dal programma a 12 mosse)
@@ -50,7 +53,7 @@ import { experiments } from '../src/core/evaluate.js';
 import { checkStory } from '../src/sim/invariants.js';
 import { runStory } from '../src/sim/story.js';
 
-afterEach(() => { experiments.c3 = 'spec'; });
+afterEach(() => { experiments.c3 = 'knowledge'; });
 
 const R1_MOVES = [
   { k: 13, a: 0, b: 0, c: 0, d: 0 }, // il telefono u01 del proprietario viene rubato
@@ -67,17 +70,18 @@ const R1_MOVES = [
   { k: 12, a: 0, b: 0, c: 0, d: 0 }, // il proprietario, onesto, aggiunge un posto: lo fa sopra l'anello del ladro
 ];
 
-test('R1 (dalle partite a caso) con la regola scritta: una decisione onesta resta nulla anche dopo il blocco', () => {
+test('R1 (dalle partite a caso) con la vecchia regola (0.5): una decisione onesta resta nulla anche dopo il blocco', () => {
+  experiments.c3 = 'spec'; // la vecchia regola di spareggio della 0.5
   const v = checkStory(runStory(R1_MOVES, { users: 3, thieves: true }));
   expect(v.some((x) => x.startsWith('DECISIONI'))).toBe(true);
 });
 
-test('R1 con la correzione proposta ("chi conosceva viene dopo"): nessuna regola d\'oro si rompe', () => {
+test('R1 con la regola 0.6 ("chi sapeva viene dopo"): nessuna regola d\'oro si rompe', () => {
   experiments.c3 = 'knowledge';
   expect(checkStory(runStory(R1_MOVES, { users: 3, thieves: true }))).toEqual([]);
 });
 
-test('R1 con la correzione proposta: la decisione rifatta e l\'originale restano entrambe, niente va in sospeso', () => {
+test('R1 con la regola 0.6: la decisione rifatta e l\'originale restano entrambe, niente va in sospeso', () => {
   experiments.c3 = 'knowledge';
   const { w, g, anna, a1, a2, c1 } = trio();
   const dario = w.user('dario'); const d1 = dario.addDevice();
@@ -123,7 +127,8 @@ function worstCase() {
   return { ...t0, spesa, redo };
 }
 
-test('R1 caso peggiore, regola scritta: dopo il blocco "giusto" tutto il registro originale resta nullo', () => {
+test('R1 caso peggiore, vecchia regola (0.5): dopo il blocco "giusto" tutto il registro originale resta nullo', () => {
+  experiments.c3 = 'spec'; // la vecchia regola di spareggio della 0.5
   const { g, a1, c1, carla, spesa, addB, addC } = worstCase();
   const st = a1.state(g);
   expect(st.nullLinks.sort()).toEqual([addB.id, addC.id].sort());
@@ -132,7 +137,7 @@ test('R1 caso peggiore, regola scritta: dopo il blocco "giusto" tutto il registr
   expect(bal(c1, g)).toEqual({});
 });
 
-test('R1 caso peggiore, correzione proposta: dopo il blocco tutto torna com\'era', () => {
+test('R1 caso peggiore, regola 0.6: dopo il blocco tutto torna com\'era', () => {
   experiments.c3 = 'knowledge';
   const { g, a1, c1, carla, spesa } = worstCase();
   const st = a1.state(g);

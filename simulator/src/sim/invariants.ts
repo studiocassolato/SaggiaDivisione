@@ -111,6 +111,14 @@ export function checkStory(s: Story, seed = 1): string[] {
     if (honestLinks.every((o) => o === l || comparable(l, o))) v.push(`DECISIONI: un ${l.h.type} onesto del proprietario è nullo ("da rifare") per colpa del ladro, anche dopo il blocco`);
   }
 
+  // 9. chi è stato ammesso da una decisione che vale ancora non risulta mai "non membro":
+  //    le voci oneste scritte tra il furto e il blocco non finiscono in sospeso per colpa del ladro
+  for (const [id, grant] of s.grant) {
+    const view = fin.events.get(id);
+    const gv = fin.events.get(grant);
+    if (view?.rawReasons?.includes('c') && gv?.registry === 'link' && gv.effect) v.push(`MEMBRI: una voce onesta (${byId.get(id)?.h.type}) risulta scritta da un non membro, ma la decisione che aveva ammesso il suo autore vale ancora`);
+  }
+
   // 8. tutto è rilasciabile: con le conferme giuste nessuna voce onesta resta in sospeso
   const heal = new Replica();
   heal.add(...evs2);

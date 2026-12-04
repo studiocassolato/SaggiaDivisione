@@ -1,8 +1,8 @@
 # Come funzionerà la divisione delle spese, spiegata semplice
 
-*Guida introduttiva · 3 dicembre 2026*
+*Guida introduttiva · aggiornata alla bozza 0.6 · 4 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.5 (§7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). **Le regole non sono ancora verificate** con test automatici.
+> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.6 (§6, §7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). Le regole di questa guida sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, con furti e imbrogli ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione, e prima di usarle con soldi veri serve un controllo indipendente.
 
 ## L'idea in una frase
 
@@ -139,8 +139,10 @@ Tre precisazioni:
 - **Telefono rubato.** Lo blocchi con le 24 parole (vedi la guida sull'autenticazione), indicando fin dove le sue voci sono buone. Le spese oltre quel punto finiscono **"in sospeso"**: visibili a tutti, ma fuori dai saldi finché non le confermi da un tuo dispositivo valido.
 - **Persona rimossa dal gruppo.** Le spese che aveva inserito offline e che nessuno aveva ancora testimoniato finiscono "in sospeso" finché un altro membro del gruppo non le conferma.
 - **Due motivi insieme.** Se una spesa è in sospeso sia perché il telefono è stato bloccato sia perché la persona è stata rimossa, servono due conferme: quella del titolare (per il telefono) e quella di un altro membro (per la rimozione). Una non vale per l'altra.
-- **Confermare non crea posti.** Se una spesa confermata nomina una persona che nel gruppo non ha mai avuto un posto valido, resta "non applicabile" e fuori dai saldi finché il proprietario non crea quel posto o qualcuno non riscrive la spesa. Così non nasce mai un saldo intestato a nessuno.
-- **Se il proprietario toglie una persona usando due suoi dispositivi scollegati tra loro**, può capitare che le due serie di decisioni si contraddicano. Ne vale una sola; l'altra è "da rifare", e se dentro c'era una rimozione, quella rimozione non vale finché il proprietario non la ripete. Tutti i membri vengono avvisati.
+- **Confermare non crea posti.** Se una spesa confermata nomina un posto che nel gruppo non esisteva, resta "non applicabile" e fuori dai saldi finché qualcuno non la riscrive sui posti giusti. Così non nasce mai un saldo intestato a nessuno.
+- **Ogni spesa ricorda chi sedeva sui posti che nomina.** Una spesa dice "ha pagato il posto 3", ma chi la scrive pensa a una persona. Per questo ogni spesa e ogni pagamento portano con sé anche "sul posto 3 c'era Bruno". Serve in un caso preciso: se al proprietario rubano un telefono e il ladro scambia i posti di Bruno e Carla, Bruno potrebbe scrivere "ha pagato il posto di Carla" credendolo il suo. Quando il telefono rubato viene bloccato i posti tornano quelli veri. Senza quel promemoria la cena pagata da Bruno diventerebbe, in silenzio, un credito di Carla. Con il promemoria l'app si accorge che i posti non coincidono: la spesa esce dai conti con l'avviso **"i posti sono cambiati"** e Bruno la riscrive con un tocco. È una novità della 0.6, nata da un attacco provato nel simulatore.
+- **Se il proprietario decide da due suoi dispositivi scollegati tra loro**, può capitare che le due serie di decisioni siano state prese senza sapere l'una dell'altra. Ne vale una sola; l'altra è "da rifare", e se dentro c'era una rimozione, quella rimozione non vale finché il proprietario non la ripete. Tutti i membri vengono avvisati. Se invece una decisione è stata presa sapendo dell'altra, non c'è nessuno scontro: viene semplicemente dopo.
+- **Una rimozione ricorda chi voleva togliere.** "Tolgo Sam dal posto 3" non fa nulla se su quel posto, nel frattempo, risulta esserci un'altra persona (per esempio perché Sam ce l'aveva messo un ladro, e il blocco ha rimesso Bruno). Il proprietario vede la decisione come "senza effetto" e, se serve, la rifà.
 - **Chi cita non paga.** Se il telefono di Alice viene bloccato e una sua spesa finisce in sospeso, le spese che gli altri avevano scritto dopo averla vista restano valide.
 
 Perché la conferma a mano? Perché nessuna regola automatica ha retto agli attacchi: o permetteva di far sparire spese vere, o di farne comparire di false. La conferma non si può imbrogliare: chi conferma una spesa falsa avrebbe potuto inserirla lui stesso, e il suo nome resta comunque scritto accanto.
@@ -173,7 +175,8 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 | I doppioni di pagamento li indica una persona, non l'app | Due pagamenti veri possono essere identici | Una domanda in più al momento della conferma |
 | Chiunque nel gruppo può correggere | È ciò che ci si aspetta da un'app di questo tipo, ed è tutto tracciato | Un membro dispettoso può creare confusione, ma resta visibile e rimediabile |
 | Un proprietario per gruppo. Il vice e il passaggio di proprietà arrivano dopo la prima versione | Una sola voce decide chi entra e chi esce. Con due voci le regole per i casi di disaccordo non hanno ancora retto agli attacchi | Il gruppo non è del tutto "senza capo". Nella prima versione, se il proprietario perde tutto, i saldi vanno riportati in un gruppo nuovo |
-| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo le prove su carta; va ancora provata con test automatici | Qualche conferma a mano dopo un furto o un'uscita |
+| Niente sparisce da solo: "in sospeso" | È la regola più semplice rimasta in piedi dopo le prove su carta, e regge anche nel simulatore | Qualche conferma a mano dopo un furto o un'uscita |
+| Spese e rimozioni ricordano le persone, non solo i posti | Dopo il furto di un telefono del proprietario niente finisce in silenzio alla persona sbagliata | Qualche spesa o decisione di quei giorni va riscritta a mano |
 
 ## Rischi che restano
 
@@ -183,8 +186,9 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 - **Chi ha in mano un telefono sbloccato può inserire spese a nome del suo titolare** finché il telefono non viene bloccato. Non può cambiare quelle già firmate.
 - **Il proprietario decide chi sta nel gruppo.** Non può cambiare i saldi né le spese altrui senza che resti scritto, ma può escludere una persona. In un gruppo di due, può anche lasciare "in sospeso" le ultime spese dell'altro che nessun terzo ha visto.
 - **Se tutti perdono tutto, lo storico è perso.** Conviene un file di backup, o un dispositivo sempre acceso che tenga una copia. Un backup contiene ciò che c'era quando è stato fatto, non quello che è venuto dopo.
-- **Queste regole non sono ancora state messe alla prova** con test automatici.
+- **Dopo il furto di un telefono del proprietario qualche spesa va riscritta.** Quelle scritte in quei giorni su posti che il ladro aveva scambiato escono dai conti con un avviso; non si perdono, ma serve una persona che le riscriva.
+- **Queste regole sono provate da un simulatore, non dimostrate.** Le due regole più recenti (le spese e le rimozioni che "ricordano le persone") sono state provate a caso ma non ancora attaccate di nuovo da un revisore.
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

@@ -20,6 +20,8 @@ export interface SignOpts {
   erasable?: string;
   schemaVersion?: number;
   v?: number;
+  seen?: [string, string | null][]; // forzare l'impronta dei posti (per non ricalcolare lo stato)
+  expect?: string | null; // forzare "chi mi aspetto sul posto"
   detached?: boolean; // non salvare nello store del firmatario (evento tenuto nascosto)
 }
 
@@ -64,7 +66,10 @@ export class User {
 
   /** Evento di gruppo firmato dalla radice, digitando le 24 parole sul dispositivo `on`. */
   rootSign(on: Replica, groupId: string, family: Family, type: string, payload: any, refs: Hash[] = [], o: SignOpts & { domain?: Domain } = {}): Ev {
-    const st = on.state(groupId);
+    let st = on.state(groupId);
+    // E6: la radice non può concatenare Join. Se le teste sono più di 16, prima le copre il dispositivo
+    // su cui si digitano le 24 parole, con le proprie chiavi; così l'evento radice "conosce" tutto.
+    if (o.deps === undefined && st.heads.length > 16 && on instanceof Device && on.user === this) { on.join(groupId); st = on.state(groupId); }
     const h: Header = {
       v: o.v ?? 1, groupId, signer: this.rootSigner(), deps: o.deps ?? st.heads.slice(0, 16),
       auth: o.auth ?? st.path[st.path.length - 1] ?? null, refs, family, type, schemaVersion: o.schemaVersion ?? 1, payload,
@@ -120,8 +125,17 @@ export class Device extends Replica {
   }
   // registro
   addMember(g: string, memberId: string, user?: User, o?: SignOpts) { return this.sign(g, 'registry', 'AddMember', user ? { memberId, userId: user.userId } : { memberId }, [], o); }
-  removeMember(g: string, memberId: string, o?: SignOpts) { return this.sign(g, 'registry', 'RemoveMember', { memberId }, [], o); }
-  rebind(g: string, memberId: string, user: User, o?: SignOpts) { return this.sign(g, 'registry', 'Rebind', { memberId, userId: user.userId }, [], o); }
+  /** chi vede questo telefono sui posti indicati, nel punto del registro a cui aggancerà l'evento */
+  private seenAt(g: string, ids: string[], o?: SignOpts): [string, string | null][] {
+    if (o?.seen) return o.seen;
+    const st = this.state(g);
+    return st.holdersAt(o?.auth ?? st.path[st.path.length - 1] ?? null, ids);
+  }
+  private expectAt(g: string, memberId: string, o?: SignOpts): string | null {
+    return o && 'expect' in o ? o.expect ?? null : this.seenAt(g, [memberId], o)[0][1];
+  }
+  removeMember(g: string, memberId: string, o?: SignOpts) { return this.sign(g, 'registry', 'RemoveMember', { memberId, expect: this.expectAt(g, memberId, o) }, [], o); }
+  rebind(g: string, memberId: string, user: User, o?: SignOpts) { return this.sign(g, 'registry', 'Rebind', { memberId, userId: user.userId, expect: this.expectAt(g, memberId, o) }, [], o); }
   setAllowed(g: string, add: string[], o?: SignOpts) { return this.sign(g, 'registry', 'SetAllowedTypes', { add }, [], o); }
   setRelays(g: string, relays: string[], o?: SignOpts) { return this.sign(g, 'registry', 'SetRelays', { relays }, [], o); }
   // servizio
@@ -130,14 +144,14 @@ export class Device extends Replica {
   join(g: string, o?: SignOpts) { return this.sign(g, 'members', 'Join', {}, [], { ...o, domain: 'service' }); }
   // spese
   expense(g: string, payer: string, total: bigint | number, shares: Record<string, bigint | number>, currency = 'EUR', o?: SignOpts) {
-    return this.sign(g, 'members', 'ExpenseCreated', expensePayload(payer, total, shares, currency), [], { ...o, domain: 'expenses' });
+    return this.sign(g, 'members', 'ExpenseCreated', { ...expensePayload(payer, total, shares, currency), seen: this.seenAt(g, [payer, ...Object.keys(shares)], o) }, [], { ...o, domain: 'expenses' });
   }
   editExpense(g: string, mothers: Hash[], payer: string, total: bigint | number, shares: Record<string, bigint | number>, currency = 'EUR', o?: SignOpts) {
-    return this.sign(g, 'members', 'ExpenseEdited', expensePayload(payer, total, shares, currency), mothers, { ...o, domain: 'expenses' });
+    return this.sign(g, 'members', 'ExpenseEdited', { ...expensePayload(payer, total, shares, currency), seen: this.seenAt(g, [payer, ...Object.keys(shares)], o) }, mothers, { ...o, domain: 'expenses' });
   }
   deleteExpense(g: string, mothers: Hash[], o?: SignOpts) { return this.sign(g, 'members', 'ExpenseDeleted', {}, mothers, { ...o, domain: 'expenses' }); }
   pay(g: string, from: string, to: string, amount: bigint | number, currency = 'EUR', o?: SignOpts) {
-    return this.sign(g, 'members', 'PaymentRecorded', { from, to, amount: String(amount), currency, nonce: this.user.world.nonce() }, [], { ...o, domain: 'expenses' });
+    return this.sign(g, 'members', 'PaymentRecorded', { from, to, amount: String(amount), currency, nonce: this.user.world.nonce(), seen: this.seenAt(g, [from, to], o) }, [], { ...o, domain: 'expenses' });
   }
   confirm(g: string, reg: Hash, sameAs?: Hash, o?: SignOpts) { return this.sign(g, 'members', 'PaymentConfirmed', sameAs ? { sameAs } : {}, sameAs ? [reg, sameAs] : [reg], { ...o, domain: 'expenses' }); }
   void(g: string, reg: Hash, o?: SignOpts) { return this.sign(g, 'members', 'PaymentVoided', {}, [reg], { ...o, domain: 'expenses' }); }

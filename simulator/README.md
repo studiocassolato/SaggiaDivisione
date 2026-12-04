@@ -1,8 +1,8 @@
 # Simulatore del protocollo
 
-Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.5. Niente rete vera, niente grafica: tutto gira in memoria.
+Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.6. Niente rete vera, niente grafica: tutto gira in memoria.
 
-Cosa ha trovato finora: [docs/SIMULATORE_RISULTATI.md](../docs/SIMULATORE_RISULTATI.md).
+Cosa ha trovato, e cosa è cambiato nel protocollo di conseguenza: [docs/SIMULATORE_RISULTATI.md](../docs/SIMULATORE_RISULTATI.md).
 
 ## Come si usa
 
@@ -11,12 +11,12 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso oneste + 300 con ladri (circa 10 secondi)
-npm run fuzz      # 20.000 partite a caso per tipo (circa 8 minuti)
+npm test          # scenari fissi + 300 partite a caso oneste + 300 con ladri (circa 20 secondi)
+npm run fuzz      # 20.000 partite a caso per tipo (circa 10 minuti)
 npm run typecheck
 ```
 
-Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Quando una partita rompe una regola, il programma stampa la partita più corta che la rompe ancora, mossa per mossa.
+Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per riprovare il vecchio spareggio del registro della 0.5, quello con il difetto R1: `FUZZ_C3=spec npm run fuzz`. Quando una partita rompe una regola, il programma stampa la partita più corta che la rompe ancora, mossa per mossa.
 
 ## Com'è fatto
 
@@ -27,7 +27,9 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Quando una part
 | `src/sim/story.ts` | Le partite a caso: spese, modifiche, pagamenti, messaggi, uscite, mosse del proprietario, furti, mosse del ladro (voci nascoste, vecchi riferimenti, catene biforcate, anelli nel registro), blocchi con e senza frontiera |
 | `src/sim/invariants.ts` | Le regole d'oro controllate alla fine di ogni partita |
 | `test/catalogo-*.test.ts` | Gli scenari del catalogo §17.1 come test fissi |
-| `test/trovati.test.ts` | I difetti trovati, fissati come test |
+| `test/trovati.test.ts` | Il difetto R1 trovato nella 0.5, con la vecchia regola e con la nuova |
+| `test/attacco-regola.test.ts` | Giro di attacco sulla regola nuova del registro ("chi sapeva viene dopo") |
+| `test/attacco-conseguenze.test.ts` | Giro di attacco sulle conseguenze: soldi e membri dopo il blocco di un telefono rubato |
 | `test/da-fare.test.ts` | Gli scenari del catalogo non ancora coperti |
 
 ## Le regole d'oro
@@ -42,6 +44,9 @@ Dopo ogni partita:
 6. **Il ladro è neutralizzato.** Dopo il blocco con la frontiera giusta nessuna voce scritta dal ladro produce effetti: né nei conti né nel registro.
 7. **Le decisioni restano.** Dopo il blocco, una decisione onesta del proprietario non diventa "da rifare" per colpa del ladro.
 8. **Tutto è rilasciabile.** Con le conferme giuste, nessuna voce onesta resta in sospeso per sempre.
+9. **I membri restano membri.** Chi è stato ammesso con una decisione ancora valida non finisce in sospeso come "non membro".
+
+Le regole d'oro non controllano che i soldi vadano alla persona giusta: quello lo provano gli scenari fissi di `attacco-conseguenze.test.ts`.
 
 ## Cosa NON è (ancora)
 

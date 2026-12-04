@@ -83,7 +83,7 @@ describe('versioni', () => {
       expect(bal(a1, g)).toEqual({ mA: '777', mB: '-777' });
     }
   });
-  test('T22/T41 posto inesistente: non applicabile, nessun saldo fantasma; i due rimedi', () => {
+  test('T22/T41 posto inesistente: non applicabile, nessun saldo fantasma; il rimedio è riscrivere', () => {
     const { w, g, a1, b1, c1 } = trio();
     const x = b1.expense(g, 'mB', 300, { mA: 300 });
     const bad = b1.editExpense(g, [x.id], 'mB', 300, { mFantasma: 300 });
@@ -95,10 +95,11 @@ describe('versioni', () => {
     const fix = c1.editExpense(g, [x.id], 'mB', 300, { mC: 300 });
     w.syncAll();
     expect(exp(a1, g, x.id).current).toBe(fix.id);
-    // rimedio 2: il proprietario crea il posto -> la versione torna in gioco (e apre un conflitto visibile)
+    // 0.6: creare DOPO il posto non rimette in gioco la versione: chi l'ha scritta quel posto non l'aveva visto
     a1.addMember(g, 'mFantasma'); w.syncAll();
-    expect(exp(c1, g, x.id).conflict).toBe(true);
-    expect(exp(c1, g, x.id).current).toBe(x.id);
+    expect(exp(c1, g, x.id).conflict).toBe(false);
+    expect(exp(c1, g, x.id).current).toBe(fix.id);
+    expect(bal(c1, g).mFantasma).toBeUndefined();
   });
   test('T16 valute con 0, 2, 3 decimali; importo massimo; somme oltre 2^53', () => {
     const { w, g, a1, c1 } = trio();
@@ -120,8 +121,10 @@ describe('versioni', () => {
   test('T16 somme oltre 2^53 restano esatte', () => {
     const { g, a1 } = trio();
     const max = 10n ** 12n;
-    const auth = a1.state(g).path.at(-1)!;
-    for (let i = 0; i < 9100; i++) a1.expense(g, 'mA', max, { mB: max }, 'JPY', { deps: [], auth });
+    const st0 = a1.state(g);
+    const auth = st0.path.at(-1)!;
+    const seen = st0.holdersAt(auth, ['mA', 'mB']);
+    for (let i = 0; i < 9100; i++) a1.expense(g, 'mA', max, { mB: max }, 'JPY', { deps: [], auth, seen });
     const st = a1.state(g);
     expect(st.balances.JPY.mA).toBe((9100n * max).toString());
     expect(BigInt(st.balances.JPY.mA) > 2n ** 53n).toBe(true);

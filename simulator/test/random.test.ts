@@ -5,8 +5,8 @@ import { checkStory } from '../src/sim/invariants.js';
 import { runStory, type Move } from '../src/sim/story.js';
 import { experiments } from '../src/core/evaluate.js';
 
-// FUZZ_C3=knowledge prova la correzione proposta per R1 (vedi docs/SIMULATORE_RISULTATI.md)
-if (process.env.FUZZ_C3 === 'knowledge') experiments.c3 = 'knowledge';
+// Di norma si prova la regola 0.6. FUZZ_C3=spec riprova il vecchio spareggio della 0.5 (che ha il difetto R1).
+if (process.env.FUZZ_C3 === 'spec') experiments.c3 = 'spec';
 
 const runs = Number(process.env.FUZZ_RUNS ?? 300);
 const seed = process.env.FUZZ_SEED ? Number(process.env.FUZZ_SEED) : 20261204;
@@ -29,8 +29,8 @@ async function play(moves: Move[], users: number, thieves: boolean) {
   await new Promise((r) => setImmediate(r)); // lascia respirare il test runner nelle corse lunghe
   const s = runStory(moves, { users, thieves });
   let v = checkStory(s);
-  // R1 è un difetto NOTO della regola C3 così com'è scritta (test/trovati.test.ts): con la regola
-  // scritta non lo si conta di nuovo a ogni partita; con FUZZ_C3=knowledge il controllo è pieno.
+  // R1 è il difetto NOTO del vecchio spareggio (test/trovati.test.ts): con FUZZ_C3=spec non lo si
+  // conta di nuovo a ogni partita.
   if (experiments.c3 === 'spec') v = v.filter((x) => !x.startsWith('DECISIONI'));
   if (v.length) throw new Error(v.join('\n') + '\n--- partita ---\n' + s.log.join('\n'));
 }

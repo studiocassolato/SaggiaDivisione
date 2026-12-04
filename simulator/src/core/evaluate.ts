@@ -23,7 +23,7 @@ export const DEFAULT_ALLOWED = [...EXPENSE_TYPES, ...MESSAGE_TYPES, ...PAYMENT_T
  * 'knowledge' = prima di spareggiare si guarda chi conosceva chi: un anello che ha un
  *               "fratello" nel proprio passato causale non è un suo concorrente, viene dopo di lui.
  */
-export const experiments: { c3: 'spec' | 'knowledge' } = { c3: 'spec' };
+export const experiments: { c3: 'spec' | 'knowledge' } = { c3: 'knowledge' };
 
 export interface EvalOptions {
   knownMemberTypes?: string[]; // "Tipo@schemaVersion" che questo client capisce
@@ -177,6 +177,8 @@ export interface GroupState {
   /** utilità */
   past(id: Hash): Set<Hash>;
   seatOfUserAt(user: string, authId: Hash): string | null;
+  /** chi occupa i posti indicati, visto dal punto del registro `authId` (per compilare `seen` ed `expect`) */
+  holdersAt(authId: Hash | null, ids: string[]): [string, string | null][];
   canonical(): string;
 }
 
@@ -216,7 +218,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     groupId, exists: false, events: views, path: [], nullLinks: [], registryForks: [], seats: new Map(), relays: [], allowed: [],
     intervals: [], currentMembers: [], balances: {}, expenses: [], messages: [], registrations: [], payments: [],
     possibleDuplicates: [], forkedDevices: [], toUpdate: [], knownGaps: [], heads: [],
-    past: () => new Set(), seatOfUserAt: () => null,
+    past: () => new Set(), seatOfUserAt: () => null, holdersAt: (_a, ids) => ids.map((m) => [m, null]),
     canonical() { return canon({ exists: false, ev: [...views.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) }); },
   });
 
@@ -291,15 +293,27 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     return out;
   };
   const completeMemo = new Map<Hash, boolean>();
-  const complete = (id: Hash): boolean => {
-    const m = completeMemo.get(id);
-    if (m !== undefined) return m;
-    completeMemo.set(id, false); // guardia (cicli impossibili con hash veri)
-    const e = byId.get(id);
-    let ok = !!e && selfState.get(id) === 'evaluated';
-    if (ok) for (const c of cites(e!)) if (!complete(c)) { ok = false; break; }
-    completeMemo.set(id, ok);
-    return ok;
+  const completeOpen = new Set<Hash>();
+  // senza ricorsione: una catena di migliaia di eventi non deve esaurire la pila
+  const complete = (start: Hash): boolean => {
+    const stack: Hash[] = [start];
+    while (stack.length) {
+      const id = stack[stack.length - 1];
+      if (completeMemo.get(id) !== undefined && !completeOpen.has(id)) { stack.pop(); continue; }
+      const e = byId.get(id);
+      if (!e || selfState.get(id) !== 'evaluated') { completeMemo.set(id, false); stack.pop(); continue; }
+      completeOpen.add(id);
+      completeMemo.set(id, false); // guardia (cicli impossibili con hash veri)
+      let ok = true, wait = false;
+      for (const c of cites(e)) {
+        const m = completeMemo.get(c);
+        if (m === undefined) { stack.push(c); wait = true; break; }
+        if (!m) { ok = false; break; } // anche se "aperto" (ciclo): non completo
+      }
+      if (wait) continue;
+      completeMemo.set(id, ok); completeOpen.delete(id); stack.pop();
+    }
+    return completeMemo.get(start)!;
   };
   const V: Ev[] = [];
   for (const e of [cg, ...members]) {
@@ -370,7 +384,14 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       if (ok) (e.h.type === 'Annul' ? annul : acceptControl).add(e.h.refs[0]);
     }
   }
-  const hasAction = (e: Ev) => e === cg || !blockedOut(e) || (acceptControl.has(e.id) && !annul.has(e.id));
+  // Annul vale "per sempre" (C5): un anello di un dispositivo bloccato, una volta annullato dalla radice,
+  // non riprende azione nemmeno se un blocco successivo lo fa rientrare nella frontiera.
+  const signerBlocked = (e: Ev) => { const dev = deviceOf(e); return !!dev && (ident.devices.get(dev)?.blocks.length ?? 0) > 0; };
+  const hasAction = (e: Ev) => {
+    if (e === cg) return true;
+    if (annul.has(e.id) && signerBlocked(e)) return false;
+    return !blockedOut(e) || acceptControl.has(e.id);
+  };
   const links = V.filter(isLink);
   const effParent = (e: Ev): Ev | null => {
     let p = byId.get(e.h.auth!);
@@ -415,6 +436,16 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const nullLinks: Hash[] = [];
   /** C7: ultimo antenato-o-uguale lungo auth che è un anello sul registro efficace */
   const anchor = (id: Hash | null): number => {
+    if (experiments.c3 === 'knowledge' && id) {
+      // Regola nuova: se il punto indicato non è sul registro efficace (anello trasparente, nullo o non-anello),
+      // vale l'ULTIMO anello del registro efficace che quel punto conosceva (nel suo passato causale).
+      // È ben definito perché ogni anello del registro efficace conosce tutti quelli che lo precedono.
+      const direct = pathIdx.get(id);
+      if (direct !== undefined) return direct;
+      let best = 0;
+      for (const x of past(id)) { const i = pathIdx.get(x); if (i !== undefined && i > best) best = i; }
+      return best;
+    }
     let e = id ? byId.get(id) : undefined;
     while (e) {
       const i = pathIdx.get(e.id);
@@ -457,10 +488,11 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
         else if (seat.holder === null && u !== null) { seat.holder = u; seat.firstAssign ??= l.id; eff = true; open(u, p.memberId, i); }
       } else if (l.h.type === 'RemoveMember' && typeof p.memberId === 'string') {
         const seat = seats.get(p.memberId);
-        if (seat && seat.holder !== null && seat.holder !== owner) { close(seat.holder, i, l.id); seat.holder = null; eff = true; }
+        // 0.6: la decisione dice anche CHI si aspetta di trovare sul posto; se non è più lui, non fa nulla
+        if (seat && seat.holder !== null && seat.holder !== owner && p.expect === seat.holder) { close(seat.holder, i, l.id); seat.holder = null; eff = true; }
       } else if (l.h.type === 'Rebind' && typeof p.memberId === 'string' && typeof p.userId === 'string') {
         const seat = seats.get(p.memberId);
-        if (seat && seat.holder !== owner && !holderSeat(p.userId)) {
+        if (seat && seat.holder !== owner && !holderSeat(p.userId) && 'expect' in p && p.expect === seat.holder) {
           if (seat.holder !== null) close(seat.holder, i, l.id);
           seat.holder = p.userId; seat.firstAssign ??= l.id; eff = true; open(p.userId, p.memberId, i);
         }
@@ -598,6 +630,20 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   /** posto con cui l'autore può esercitare un ruolo (K3): nessuno se ha avuto b o c */
   const roleSeat = (e: Ev): string | null => (hadBC(e) || e.h.signer.kind !== 'device' ? null : seatOfUserAt(base.get(e.id)!.user, e.h.auth!));
   const seatExists = (m: unknown) => typeof m === 'string' && finalState.seats.has(m);
+  /** chi occupa i posti indicati nel punto del registro a cui si aggancia `authId` */
+  const holdersAt = (authId: Hash | null, ids: string[]): [string, string | null][] => {
+    const cs = states[anchor(authId)];
+    return [...new Set(ids)].sort().map((m) => [m, cs.seats.get(m)?.holder ?? null]);
+  };
+  /** 0.6, "impronta dei posti": la voce vale solo se i posti che nomina esistono, nel punto del registro
+   *  a cui si aggancia, e sono occupati proprio da chi l'autore dichiara di aver visto (payload.seen). */
+  const seatsCheck = (e: Ev, ids: string[]): string | undefined => {
+    const cs = states[anchor(e.h.auth)];
+    if (ids.some((m) => !cs.seats.has(m))) return 'non applicabile: posto inesistente';
+    const seen = e.h.payload?.seen;
+    if (!Array.isArray(seen) || canon(seen) !== canon(holdersAt(e.h.auth, ids))) return 'non applicabile: i posti sono cambiati';
+    return undefined;
+  };
 
   // E4: fork di dispositivo
   const forked = new Set<Hash>();
@@ -631,8 +677,8 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       seen.add(s.member); sum += a;
     }
     if (sum !== total) return 'le quote non sommano al totale';
-    if (!seatExists(p.payer) || p.shares.some((s: any) => !seatExists(s.member))) return 'non applicabile: posto inesistente';
-    return undefined;
+    if (typeof p.payer !== 'string') return 'quote non valide';
+    return seatsCheck(e, [p.payer, ...p.shares.map((s: any) => s.member)]);
   };
   type Obj = { root: Hash; versions: Ev[]; excl: Map<Hash, string | undefined> };
   const buildObjects = (types: string[], domain: string, schema: (e: Ev) => string | undefined, authorOnly: boolean) => {
@@ -736,8 +782,8 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     else if (inQ(r.id)) ex = 'in sospeso';
     else if (amt === null || amt <= 0n || amt > MAX_AMOUNT || !(p.currency in CURRENCIES) || typeof p.from !== 'string' || typeof p.to !== 'string') ex = 'schema';
     else if (p.from === p.to) ex = 'da e a coincidono';
-    else if (!seatExists(p.from) || !seatExists(p.to)) ex = 'non applicabile: posto inesistente';
     else if (r.h.refs.length) ex = 'una registrazione non ha bersagli';
+    else ex = seatsCheck(r, [p.from, p.to]);
     regExcl.set(r.id, ex);
   }
   const sameFields = (a: Ev, b: Ev) => ['from', 'to', 'amount', 'currency'].every((k) => a.h.payload?.[k] === b.h.payload?.[k]);
@@ -808,7 +854,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     balances: balOut, expenses: expenses.sort((a, b) => (a.id < b.id ? -1 : 1)), messages: messages.sort((a, b) => (a.id < b.id ? -1 : 1)),
     registrations: registrations.sort((a, b) => (a.id < b.id ? -1 : 1)), payments, possibleDuplicates,
     forkedDevices: [...forked].sort(), toUpdate: [...toUpdate].sort(), knownGaps: [...knownGaps].sort(), heads,
-    past, seatOfUserAt,
+    past, seatOfUserAt, holdersAt,
     canonical() {
       return canon({
         ev: [...views.values()].sort((a, b) => (a.id < b.id ? -1 : 1)),
