@@ -1,8 +1,8 @@
 # Come funziona l'autenticazione, spiegata semplice
 
-*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
+*Guida introduttiva · bozza 0.7 · 4 dicembre 2026*
 
-> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.6 descrive in modo tecnico (§5, §6, §10, §12, §13). Le regole su dispositivi, blocchi e gruppi sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, furti compresi ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione; la parte sul collegamento al relay non è ancora provata, e manca un controllo indipendente della crittografia.
+> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.7 descrive in modo tecnico (§5, §6, §10, §12, §13). Le regole su dispositivi, blocchi e gruppi sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, furti compresi ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione; la parte sul collegamento al relay non è ancora provata, e manca un controllo indipendente della crittografia.
 
 ## L'idea in una frase
 
@@ -167,4 +167,4 @@ Un esempio. Anna è la proprietaria; le rubano un telefono. Il ladro, dal telefo
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.7, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

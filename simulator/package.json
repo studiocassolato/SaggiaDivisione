@@ -5,7 +5,7 @@
   "scripts": {
     "test": "vitest run",
     "typecheck": "tsc --noEmit",
-    "fuzz": "FUZZ_RUNS=20000 vitest run test/random.test.ts"
+    "fuzz": "FUZZ_RUNS=20000 vitest run test/random.test.ts test/malformati.test.ts"
   },
   "devDependencies": {
     "@types/node": "^22.20.7",

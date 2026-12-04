@@ -12,7 +12,8 @@ Questo documento è scritto senza gergo. I dettagli tecnici sono nei test citati
 - Sulla bozza 0.5 il simulatore ha trovato **un difetto serio nel registro del proprietario** (R1): dopo il furto e il blocco di un telefono, il gruppo poteva ritrovarsi senza membri. Otto giri di revisione su carta non l'avevano visto.
 - La correzione è stata scritta e poi **attaccata apposta** da due revisori automatici con il simulatore come giudice. L'attacco ha trovato altri difetti, più sottili: una spesa o una rimozione onesta che, dopo il blocco, finiva sulla persona sbagliata (§4).
 - **Tutto questo è corretto nella bozza 0.6**, e con le regole finali **40.000 partite a caso (20.000 oneste e 20.000 con ladri) non rompono nessuna regola d'oro**.
-- Limite dichiarato: le due ultime correzioni (§4) sono state provate a caso ma **non attaccate di nuovo**.
+- Due **review esterne** della 0.6 hanno poi trovato altri difetti, quasi tutti nel programma e non nelle regole: sono corretti nella **bozza 0.7**, ognuno con il suo test (§9). Con le regole 0.7 definitive sono passate 9.150 partite a caso (gruppi da 2 a 20 persone, con e senza ladri) e 3.000 prove con eventi scritti male apposta; a metà lavoro, dopo le correzioni della prima review, ne erano passate 61.000 e 20.000. La corsa lunga completa sulle regole definitive (20.000 per tipo) è il prossimo passo.
+- Limite dichiarato: le due correzioni del §4 sono state provate a caso e con i casi mirati delle due review, ma **non hanno ancora avuto un giro di attacco dedicato**.
 
 ## 2. Cosa controlla il simulatore
 
@@ -58,7 +59,7 @@ Prima due decisioni attaccate allo stesso punto erano sempre rivali. Ora, **prim
 
 Nell'esempio: la decisione rifatta da Anna conosceva "aggiungo Bruno" e "aggiungo Carla", quindi dopo il blocco si accoda in fondo, e nessuna diventa nulla.
 
-**Dà più potere al ladro?** No. Prima del blocco il ladro può già vincere lo spareggio quando vuole (limite dichiarato). Se dichiara di conoscere la decisione onesta, la sua finisce in coda come una normale aggiunta; se non lo dichiara, è la situazione di prima. Dopo il blocco le sue decisioni sono trasparenti in entrambi i casi.
+**Dà più potere al ladro?** No, ma gli rende una cosa più comoda, e va detto. Un telefono rubato del proprietario, prima del blocco, ha sempre potuto aggiungere una decisione in fondo al registro: basta scriverla normalmente. Con questa regola può farlo anche partendo da un punto vecchio, purché dichiari di conoscere le ultime decisioni oneste: la sua si accoda **in silenzio**, senza creare un bivio che l'app segnalerebbe. Non può invece decidere quale di due decisioni oneste contemporanee vince (c'è un test apposta). Dopo il blocco le sue decisioni sono trasparenti in ogni caso; le voci oneste scritte nel frattempo sui posti che ha toccato vanno riscritte (§4).
 
 ## 4. Il giro di attacco sulla correzione
 
@@ -138,10 +139,44 @@ Per scrivere il programma ho dovuto decidere. La 0.6 li fissa tutti nel testo (o
 - **Tutte le storie piccole**: il §17 le chiede; per ora c'è una storia di 7 eventi provata in tutti i 5.040 ordini di arrivo.
 - La regola d'oro "si rientra sempre con le 24 parole" è provata solo in uno scenario, non a caso.
 - Gli scenari T03 e T60 sono coperti solo in parte.
+- **Recupero quando mancano informazioni**: le partite finiscono con "tutti ricevono tutto e il blocco ha la frontiera giusta". Non è ancora provato cosa succede se la frontiera giusta non si conosce, se il relay trattiene qualcosa, o se due fonti raccontano storie diverse. Arriverà con il relay finto.
+- Le partite a caso non provano due telefoni sullo stesso "slot".
 - Le regole d'oro non controllano "i soldi vanno alla persona giusta": quello lo provano solo gli scenari fissi del §4.
 
 ## 8. Prossimi passi proposti
 
-1. Un secondo giro di attacco, mirato solo sulle due correzioni del §4.2.
-2. Aggiungere al simulatore il relay finto con le sue regole (liste d'accesso, checkpoint, stati di consegna) e coprire i 21 scenari mancanti.
+1. Aggiungere al simulatore il relay finto, con il tempo simulato (scadenze, telefono spento per due anni, relay che perde i dati) con le sue regole (liste d'accesso, checkpoint, stati di consegna) e coprire i 21 scenari mancanti più quelli emersi dalle review (§9).
+2. Un giro di attacco dedicato sulle due correzioni del §4.2.
 3. Solo dopo: formato dei dati e API, costruiti sullo stesso nucleo; poi relay vero e chatboard.
+
+## 9. Le due review esterne della 0.6
+
+Due revisori esterni hanno letto la bozza 0.6 e il programma del simulatore (i testi sono in `reviews/`, le risposte punto per punto in [reviews/2026-12-04-protocol-v0.6-review-decisioni.md](../reviews/2026-12-04-protocol-v0.6-review-decisioni.md)). Metodo seguito: **prima** ogni rilievo è diventato un test che falliva, **poi** è arrivata la correzione. Su 15 test scritti per la prima review, 12 fallivano: i rilievi erano veri.
+
+Cosa hanno trovato, in parole semplici:
+
+| Difetto | Esempio | Ora |
+|---|---|---|
+| Il programma giudicava una voce in un punto del registro più vecchio di quello che la voce conosceva | Bruno scrive una spesa agganciandola a una decisione del ladro; dopo il blocco la spesa finiva "da un non membro" anche se Bruno conosceva tutto il registro vero | Vale l'ultimo punto vero che la voce conosceva. Il testo lo diceva già: era sbagliato il programma |
+| Una copia peggiore di un evento poteva cancellare quella buona | Un telefono ha un messaggio col testo; ne riceve una copia senza testo, e il testo spariva | Le copie si uniscono: resta sempre la più completa, in qualunque ordine |
+| Confermare un pagamento "non applicabile" faceva contare un altro pagamento collegato | Bruno conferma una registrazione rimasta fuori dai conti dicendo "è lo stesso di quest'altra": l'altra contava senza che nessuno l'avesse confermata | Una registrazione mai valida è come se non ci fosse: non conferma e non collega nulla |
+| Un tipo conosciuto in una versione futura veniva letto con le regole vecchie | Un "pagamento versione 2", ammesso dal proprietario, entrava nei saldi dei telefoni non aggiornati | Versione sconosciuta = non la capisco: resta fuori dai conti e il telefono dice "da aggiornare" |
+| "Confermo tutto fino a qui" funzionava male in due modi | Un altro utente poteva sbloccare in blocco molte voci altrui; e sul proprio telefono bloccato la conferma si fermava alla prima decisione del registro incontrata | In blocco solo tra i propri telefoni, e arriva fino in fondo |
+| Chi subentra su un posto poteva "fondere" un pagamento suo con uno del titolare precedente | Dario prende il posto di Bruno e dichiara che i 100 € ricevuti da lui e i 100 € ricevuti da Bruno sono lo stesso pagamento: ne spariva uno | Si collegano solo pagamenti con le stesse persone ai due capi |
+| Nomi "trappola" come valuta | Una spesa in valuta `constructor` passava il controllo | Vale solo l'elenco chiuso delle valute |
+| Il tetto di 20 membri era scritto ma non applicato | Il ventunesimo ingresso funzionava | Il ventunesimo ingresso non ha effetto |
+| Il controllo "i conti tornano" guardava solo che la somma facesse zero | +100/−100 e +200/−200 fanno zero entrambi: un pagamento contato due volte non si vedeva | Un secondo calcolo rifà ogni saldo da capo; il controllo è stato provato truccando apposta i conti |
+| Le partite a caso usavano quasi solo eventi "ben fatti" | Un telefono malevolo può firmare qualunque cosa | Nuova campagna con eventi storti; ha subito trovato due difetti (sotto) |
+
+**Trovati dalla nuova campagna di eventi storti**, quindi dal simulatore e non dai revisori:
+
+- Un membro qualunque poteva mettere in pausa i telefoni degli altri scrivendo il numero di versione come testo (`"1"` invece di `1`): il telefono lo scambiava per "una versione nuova che non conosco". Ora un'intestazione scritta male si scarta e basta.
+- Un evento di una "famiglia" inesistente restava senza alcuno stato, cioè spariva in silenzio. Ora risulta scartato, con il motivo.
+
+**Rilievi verificati e non accolti come difetti** (ognuno con un test che fissa il comportamento):
+
+- *Stessa persona tolta e rimessa sullo stesso posto*: una vecchia decisione "tolgo Bruno" può colpire il suo secondo periodo. È la persona che il proprietario voleva togliere e nessun altro viene toccato: accettato e dichiarato.
+- *Il ladro può decidere quale di due decisioni oneste vince*: provato, non è così.
+- *Posto creato senza persona*: finché nel registro vero non ha mai avuto un titolare, i pagamenti verso di lui contano subito e chiunque può annullarli; un annullamento resta definitivo. È la regola voluta.
+
+**Solo testo, parte sul trasporto** (non ancora eseguita): "replicato" è una dichiarazione dell'altro telefono e non una prova; l'atto di nascita del gruppo ha un suo campo nei riepiloghi; l'elenco cifrato dei gruppi dura 36 mesi invece di 12; chi "prenota" la risposta a un telefono nuovo e poi tace perde la prenotazione dopo un minuto; i blocchi ripetuti dello stesso telefono hanno un limite che si rinnova ogni 30 giorni; bloccando un proprio telefono il proprietario conferma nello stesso gesto la nuova lista d'accesso.

@@ -1,15 +1,33 @@
 // Il "gruppo finto": persone, telefoni e le 24 parole. Niente rete: ogni telefono
 // ha il suo scatolone di eventi (store) e "sincronizzare" vuol dire copiarne
 // alcuni da uno scatolone all'altro, anche in disordine o solo in parte.
-import { groupIdOf, keypair, makeEvent, sign, userIdOf } from '../core/crypto.js';
+import { eventIdOf, groupIdOf, keypair, makeEvent, sign, userIdOf, verify } from '../core/crypto.js';
+import { mergeCopies } from '../core/copies.js';
 import { evaluate, type EvalOptions, type GroupState } from '../core/evaluate.js';
 import { H } from '../core/hash.js';
 import type { Domain, Ev, Family, Hash, Header } from '../core/types.js';
 
 export class Replica {
   store = new Map<Hash, Ev>();
-  add(...evs: Ev[]) { for (const e of evs) this.store.set(e.id, e); }
-  state(groupId: string, opts?: EvalOptions): GroupState { return evaluate(this.store.values(), groupId, opts); }
+  /** copie con una firma diversa da quella tenuta, quando non si può ancora dire quale sia la buona */
+  undecided: Ev[] = [];
+  private sigOk = (e: Ev): boolean | undefined => {
+    const s = e.h.signer;
+    if (s.kind === 'root') return userIdOf(s.rootPub) === s.userId && verify(s.rootPub, e.id, e.sig);
+    const d = this.store.get(s.deviceId);
+    const pub = d && d.id === eventIdOf(d.h) ? d.h.payload?.signPub : undefined;
+    return typeof pub === 'string' ? verify(pub, e.id, e.sig) : undefined;
+  };
+  /** Una copia in più non peggiora mai ciò che si ha già: vedi core/copies.ts. */
+  add(...evs: Ev[]) {
+    for (const e of evs) {
+      const m = mergeCopies(this.store.get(e.id), e, this.sigOk);
+      if (m === null) this.undecided.push(e); else this.store.set(e.id, m);
+    }
+  }
+  state(groupId: string, opts?: EvalOptions): GroupState {
+    return evaluate(this.undecided.length ? [...this.store.values(), ...this.undecided] : this.store.values(), groupId, opts);
+  }
 }
 
 export interface SignOpts {

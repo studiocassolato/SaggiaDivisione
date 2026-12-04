@@ -1,8 +1,8 @@
 # Come funzionerà la divisione delle spese, spiegata semplice
 
-*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
+*Guida introduttiva · bozza 0.7 · 4 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.6 (§6, §7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). Le regole di questa guida sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, con furti e imbrogli ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione, e prima di usarle con soldi veri serve un controllo indipendente.
+> **Stato.** Spiega in parole semplici come la futura app di divisione spese, in stile Splitwise, funziona sopra il protocollo descritto in [PROTOCOL.md](PROTOCOL.md) 0.7 (§6, §7, §8, §9). Le basi sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md) e [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md). Le regole di questa guida sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, con furti e imbrogli ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione, e prima di usarle con soldi veri serve un controllo indipendente.
 
 ## L'idea in una frase
 
@@ -191,4 +191,4 @@ Vede che un certo gruppo esiste, chi ne fa parte e quando qualcuno scrive. **Non
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.7, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
