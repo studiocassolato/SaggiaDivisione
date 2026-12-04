@@ -705,9 +705,11 @@ function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, ref
     // "da aggiornare" solo se quel Leave, letto, potrebbe avere effetto: un estraneo, un ex membro o un telefono
     // bloccato non devono poter mettere in pausa il gruppo (red team R-07, E9)
     if (!known && allowed.has(tk(e)) && could) toUpdate.add('group');
-    // un'uscita chiude solo un soggiorno ancora aperto, o uno chiuso da un anello che la conosceva: un Leave firmato
-    // DOPO la rimozione, agganciato al vecchio soggiorno, non chiude nulla (red team RTC-04)
-    const iv = known && could && (could.end === null || inPast(e.id, path[could.end].id)) ? could : undefined;
+    // un'uscita chiude il soggiorno in cui cade, a meno che conosca già l'anello che lo termina: un Leave firmato
+    // DOPO la rimozione, agganciato al vecchio soggiorno, non chiude nulla (red team RTC-04). Un Leave contemporaneo
+    // alla rimozione invece chiude: altrimenti chi esce e intanto viene rimosso potrebbe continuare a scrivere spese
+    // valide dopo la propria uscita (storie piccole, P-01). Tanto un Leave pesa solo sulle voci che lo conoscono (K2b).
+    const iv = known && could && (could.end === null || !inPast(path[could.end].id, e.id)) ? could : undefined;
     if (iv) { iv.closures.push(e.id); leaveEffective.add(e.id); }
     views.set(e.id, { id: e.id, status: 'evaluated', user: u, leaveEffective: !!iv });
   }

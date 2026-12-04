@@ -1,7 +1,7 @@
 // Le "regole d'oro": controlli fatti alla fine di ogni partita.
 // Ognuno restituisce un elenco di violazioni (vuoto = tutto bene).
 import { evalIdentity, evaluate, type GroupState } from '../core/evaluate.js';
-import { eventIdOf } from '../core/crypto.js';
+import { eventIdOf, groupIdOf } from '../core/crypto.js';
 import type { Ev, Hash } from '../core/types.js';
 import { remedy, settle, type Story } from './story.js';
 import { Replica } from './world.js';
@@ -126,6 +126,60 @@ export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
   return out;
 }
 
+/**
+ * RimossiSenzaEffetto, con un controllo INDIPENDENTE dal valutatore: una spesa o un pagamento scritto da chi, nel
+ * passato causale della voce, era già uscito (un proprio Leave firmato da membro) o era stato rimosso (una rimozione che
+ * vale, rivolta a lui), senza essere stato riammesso dopo, non deve contare, a meno che qualcuno lo abbia confermato
+ * con un Accept. Così un errore nella gestione delle uscite o delle rimozioni non si nasconde dietro i "motivi" che
+ * il valutatore stesso assegna.
+ */
+export function membershipCheck(st: GroupState, evs: Ev[], g: string): string[] {
+  const out: string[] = [];
+  const byId = new Map<Hash, Ev>(evs.map((e) => [e.id, e]));
+  const ident = evalIdentity(evs);
+  const userOf = (e: Ev) => (e.h.signer.kind === 'root' ? e.h.signer.userId : ident.devices.get(e.h.signer.deviceId)?.userId);
+  const group = evs.filter((e) => e.h.groupId === g || (e.h.family === 'registry' && e.h.type === 'CreateGroup'));
+  const memberAt = new Map<Hash, boolean>();
+  const wasMember = (L: Ev, u: string) => {
+    if (!memberAt.has(L.id)) {
+      // membro nel punto del registro a cui il Leave si aggancia (il suo auth), non in tutto ciò che dichiara di sapere (M2)
+      const a = L.h.auth;
+      const p = a ? new Set([...st.past(a), a]) : new Set<Hash>();
+      const sub = evaluate(evs.filter((x) => x.h.family === 'identity' || p.has(x.id)), g);
+      memberAt.set(L.id, sub.currentMembers.includes(u));
+    }
+    return memberAt.get(L.id)!;
+  };
+  // M2: il Leave del proprietario non vale; quello di un telefono bloccato vale solo se sta prima della frontiera (I7)
+  const owner = (() => { const cg = evs.find((e) => e.h.family === 'registry' && e.h.type === 'CreateGroup' && !!userOf(e) && groupIdOf(userOf(e)!, e.id) === g); return cg ? userOf(cg) : undefined; })();
+  const leaveCounts = (L: Ev) => {
+    if (L.h.signer.kind !== 'device') return true;
+    const dev = ident.devices.get(L.h.signer.deviceId);
+    if (!dev || !dev.blocks.length) return true;
+    return dev.blocks.every((b) => { const f = b.h.payload?.frontiers?.[g]; return typeof f === 'string' && (f === L.id || st.past(f).has(L.id)); });
+  };
+  const accepted = new Set<Hash>(group.filter((e) => e.h.type === 'Accept' && st.events.get(e.id)?.status === 'evaluated').flatMap((e) => e.h.refs));
+  const readmits = group.filter((e) => (e.h.type === 'AddMember' || e.h.type === 'Rebind') && typeof e.h.payload?.userId === 'string' && st.events.get(e.id)?.registry === 'link' && st.events.get(e.id)?.effect);
+  const counts = new Set<Hash>();
+  for (const x of st.expenses) if (x.current && !x.deleted) counts.add(x.current);
+  for (const p of st.payments) if (p.counts) for (const r of p.registrations) counts.add(r);
+  for (const id of counts) {
+    const e = byId.get(id);
+    if (!e || accepted.has(id)) continue;
+    const u = userOf(e);
+    if (!u) continue;
+    const past = st.past(id);
+    const closers = group.filter((c) => past.has(c.id) && (
+      (c.h.type === 'Leave' && userOf(c) === u && u !== owner && leaveCounts(c) && wasMember(c, u)) ||
+      ((c.h.type === 'RemoveMember' || (c.h.type === 'Rebind' && c.h.payload?.userId !== u)) && c.h.payload?.expect === u && st.events.get(c.id)?.registry === 'link' && st.events.get(c.id)?.effect)));
+    for (const c of closers) {
+      const back = readmits.some((r) => r.h.payload.userId === u && past.has(r.id) && st.past(r.id).has(c.id));
+      if (!back) { out.push(`RIMOSSI: una voce (${e.h.type}) di chi era ${c.h.type === 'Leave' ? 'uscito' : 'stato rimosso'} conta ancora`); break; }
+    }
+  }
+  return out;
+}
+
 export function checkStory(s: Story, seed = 1): string[] {
   const v: string[] = [];
   const g = s.g;
@@ -164,6 +218,7 @@ export function checkStory(s: Story, seed = 1): string[] {
 
   // 4. i conti, rifatti da capo con un calcolo indipendente, danno gli stessi saldi posto per posto
   v.push(...financeCheck(st, evs));
+  v.push(...membershipCheck(st, evs, g));
 
   // 5. chi cita non paga: bloccare un telefono non del proprietario non cambia i motivi "di base"
   //    delle voci degli ALTRI utenti, né le fa sparire
@@ -184,7 +239,7 @@ export function checkStory(s: Story, seed = 1): string[] {
   remedy(s, all);
   const evs2 = [...all.store.values()];
   const fin = evaluate(evs2, g);
-  v.push(...zeroSum(fin), ...financeCheck(fin, evs2));
+  v.push(...zeroSum(fin), ...financeCheck(fin, evs2), ...membershipCheck(fin, evs2, g));
   // 10. a rete calma e dopo il rimedio nessuno è in pausa e nessuna lacuna ferma il proprietario (nelle partite
   //     nessuno firma tipi nuovi; red team RTC-11)
   if (fin.toUpdate.length) v.push(`PAUSA: dopo il rimedio il gruppo è ancora da aggiornare (${fin.toUpdate})`);
