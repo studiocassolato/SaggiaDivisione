@@ -231,7 +231,7 @@ describe('V6-16 e V6-17: "replicato" è una dichiarazione; l\'atto di nascita ha
     const bruno = t.pb1;
     const inv = t.pa1.invite(t.g);
     bruno.requestEntry(inv);
-    t.pa1.admit(t.g, t.pa1.pendingRequests(t.g)[0], 'mB', t.bruno);
+    t.pa1.admit(t.g, t.pa1.pendingRequests(t.g)[0], 'mB');
     bruno.sync(t.g);
     const body = checkpointBody(t.b1.store, t.g, t.b1.state(t.g));
     expect(body).toMatchObject({ hasCreateGroup: false, heads: {} });

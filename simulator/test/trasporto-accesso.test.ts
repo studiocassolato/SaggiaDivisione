@@ -30,7 +30,7 @@ describe('T12 ingresso con proprietario e invitato mai online insieme (S8)', () 
     const reqs = t.pa1.pendingRequests(t.g); // mercoledì: Anna vede la richiesta, con l'invito usato e il codice
     expect(reqs).toHaveLength(1);
     expect(reqs[0]).toMatchObject({ inviteId: inv.id, inviter: t.anna.userId, code: t.pb1.code });
-    t.pa1.admit(t.g, reqs[0], 'mB', t.bruno);
+    t.pa1.admit(t.g, reqs[0], 'mB');
     expect(t.pa1.pendingRequests(t.g)).toHaveLength(0);
     t.net.clock.advance(DAY);
     t.pb1.sync(t.g); // giovedì: Bruno entra, ma gli manca l'inizio della storia

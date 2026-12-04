@@ -122,6 +122,14 @@ export class Phone {
   private listSeen = new Map<string, number>();
   private manifestCounter = 0;
   private helped = new Set<string>();
+  private farewelled = new Set<string>();
+  /** se c'è, ogni firma del telefono passa da qui (I9): vedi keystore.ts */
+  gate: ((g: string, make: () => Ev) => Ev) | null = null;
+  private signed(g: string, make: () => Ev): Ev {
+    if (this.gate) return this.gate(g, make);
+    if (this.noSign.has(g)) throw new Error('questo telefono non firma in questo gruppo');
+    return make();
+  }
   /** da quando un evento è disponibile sul relay, per quanto ne so (l'ho letto da lì, o l'ho pubblicato io) */
   private avail = new Map<Hash, number>();
   resets = 0;
@@ -160,12 +168,14 @@ export class Phone {
   /** identità: deposito ciò che il relay non ha (anche un blocco che il relay ha "perso") e prendo ciò che manca a me */
   syncIdentity(g: string) {
     for (const r of this.relaysOf(g)) {
-      const users = new Set<string>([this.user.userId, ...(r.list(g)?.users ?? [])]);
+      const s = this.sess(r);
+      const users = new Set<string>([this.user.userId, ...(r.readList(s, g)?.users ?? [])]);
       const st = this.st(g);
-      if (st.exists) for (const s of st.seats.values()) if (s.holder) users.add(s.holder);
+      if (st.exists) for (const x of st.seats.values()) if (x.holder) users.add(x.holder);
       for (const u of users) {
-        const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u);
-        const theirs = r.identityOf(u);
+        // i blocchi per primi: il relay limita gli AddDevice dei soli dispositivi non bloccati
+        const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
+        const theirs = r.readIdentity(s, u);
         const have = new Set(theirs.map((e) => e.id));
         for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e);
         for (const e of theirs) this.incoming(e);
@@ -247,13 +257,15 @@ export class Phone {
   publishCheckpoint(g: string) {
     const st = this.st(g);
     const body = checkpointBody(this.d.store, g, st);
+    if (canon(body).length > LIMITS.checkpointBytes) this.alert('il riepilogo supera il limite anche dopo i tagli: gli altri non potranno confrontarsi con questo telefono');
+    let counter = 0; // un solo numero per questa pubblicazione, lo stesso su tutti i relay
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
       if (!s.ok(g)) continue;
       let wraps = this.recipients(g);
       if (!st.exists) {
         const id = this.ident();
-        const users = r.list(g)?.users ?? [];
+        const users = r.readList(s, g)?.users ?? [];
         wraps = [...id.devices.values()].filter((x) => users.includes(x.userId) && id.access(x.deviceId) === 'active').map((x) => x.deviceId).sort();
       }
       const key = r.id + '|' + g;
@@ -261,7 +273,7 @@ export class Phone {
       // a ogni collegamento lo ripubblico con la data di adesso: così gli altri sanno che mi sono collegato DOPO un certo evento
       if (this.cpLast.get(key) === sig && this.cpAt.get(key) === this.net.clock.now) continue;
       // un solo contatore per gruppo, lo stesso su tutti i relay: chi mi legge da due relay sa qual è il più recente
-      const counter = (this.cpCounter.get(g) ?? 0) + 1;
+      counter ||= (this.cpCounter.get(g) ?? 0) + 1;
       const res = r.putCheckpoint(s, { groupId: g, device: this.me, counter, at: this.net.clock.now, expiresAt: this.net.clock.now + LIMITS.checkpointDays * DAY, wraps, body });
       if (res.ok) { this.cpCounter.set(g, counter); this.cpLast.set(key, sig); this.cpAt.set(key, this.net.clock.now); }
     }
@@ -332,13 +344,13 @@ export class Phone {
         for (const u of Object.keys(mineId)) {
           const his = c.body.identity[u];
           if (st.exists && c.body.hasCreateGroup && his && his.count === mineId[u].length && his.hash === H('ids', ...mineId[u].map((e) => e.id))) continue;
-          for (const e of mineId[u]) if (!this.helped.has(`${c.device}|id|${e.id}`)) todo.unshift(e);
+          for (const e of mineId[u]) if (!this.helped.has(`${c.device}|${c.counter}|id|${e.id}`)) todo.unshift(e);
         }
         if (!todo.length) continue;
         if (!r.reserve(s, c.device, c.counter).ok) continue; // sta già rispondendo un altro: aspetto
         for (const e of todo) {
           if (!r.postMailbox(s, c.device, this.envelope(g, e, [c.device])).ok) break;
-          this.helped.add(e.h.family === 'identity' ? `${c.device}|id|${e.id}` : key(e)); sent++;
+          this.helped.add(e.h.family === 'identity' ? `${c.device}|${c.counter}|id|${e.id}` : key(e)); sent++;
         }
       }
     }
@@ -352,7 +364,8 @@ export class Phone {
   historyStatus(g: string): HistoryStatus {
     const st = this.st(g);
     const id = this.ident();
-    const sources = this.validCps(g).filter((c) => { const u = id.devices.get(c.device)?.userId; return u !== undefined && u !== this.user.userId; });
+    // una fonte è il riepilogo NON vuoto di un dispositivo attivo di un altro membro attuale (secondo il mio registro, se ne ho uno)
+    const sources = this.validCps(g).filter((c) => { const u = id.devices.get(c.device)?.userId; return u !== undefined && u !== this.user.userId && c.body.hasCreateGroup && id.access(c.device) === 'active' && (!st.exists || st.currentMembers.includes(u)); });
     if (!sources.length) return 'non verificabile, nessuna fonte';
     const pending = [...st.events.values()].some((v) => v.status === 'pending');
     const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h))) || (c.body.roots.ids ?? []).some((h) => !this.d.store.has(h)));
@@ -371,7 +384,7 @@ export class Phone {
     let all = true;
     let why: string | undefined;
     for (const r of this.relaysOf(g)) {
-      const cur = r.list(g);
+      const cur = r.readList(this.sess(r), g);
       const users = o.users ?? this.wantedUsers(st);
       if (cur && cur.users.some((u) => !users.includes(u)) && !o.confirmRemovals) { this.alert('la lista corretta toglierebbe utenti: serve la conferma del proprietario'); all = false; why = 'serve conferma'; continue; }
       const cg = findCreateGroup(this.d.store, g);
@@ -398,19 +411,24 @@ export class Phone {
     const s = this.sess(r);
     if (!s.ok(g)) return;
     const id = this.ident();
-    const tip = st.path[st.path.length - 1];
-    const need = new Set<Hash>([...st.past(tip), tip]);
     const cg = findCreateGroup(this.d.store, g);
-    const evs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
     const cps = new Map(this.validCps(g).map((c) => [c.device, c]));
     for (const u of leaving) {
-      if (st.currentMembers.includes(u) || !st.intervals.some((i) => i.user === u)) continue;
+      if (st.currentMembers.includes(u)) continue;
+      // l'anello del registro con cui questa persona esce per l'ultima volta: l'avviso arriva fin lì, non oltre
+      const last = st.intervals.filter((i) => i.user === u && i.end !== null).sort((a, b) => b.end! - a.end!)[0];
+      if (!last || st.intervals.some((i) => i.user === u && i.end === null)) continue;
+      const exit = st.path[last.end!];
+      if (!exit) continue;
+      const need = new Set<Hash>([...st.past(exit), exit]);
+      const evs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
       for (const dv of id.devices.values()) {
         if (dv.userId !== u || id.access(dv.deviceId) !== 'active') continue;
         const c = cps.get(dv.deviceId);
         for (const e of evs) {
-          if (c && covers(c.body, e, this.d.store)) continue;
-          r.postMailbox(s, dv.deviceId, this.envelope(g, e, [dv.deviceId]));
+          const k = `${r.id}|${dv.deviceId}|${e.id}`;
+          if (this.farewelled.has(k) || (c && covers(c.body, e, this.d.store))) continue;
+          if (r.postMailbox(s, dv.deviceId, this.envelope(g, e, [dv.deviceId])).ok) this.farewelled.add(k);
         }
       }
     }
@@ -420,7 +438,7 @@ export class Phone {
     const want = this.wantedUsers(this.st(g));
     const entering = new Set<string>(), leaving = new Set<string>();
     for (const r of this.relaysOf(g)) {
-      const cur = r.list(g)?.users ?? [];
+      const cur = r.readList(this.sess(r), g)?.users ?? [];
       for (const u of want) if (!cur.includes(u)) entering.add(u);
       for (const u of cur) if (!want.includes(u)) leaving.add(u);
     }
@@ -448,7 +466,7 @@ export class Phone {
     if (!st.exists) return;
     const iAmOwnerMain = this.user.userId === st.owner && this.ident().devices.get(this.me)?.role === 'principal' && this.ident().access(this.me) === 'active';
     for (const r of this.relaysOf(g)) {
-      const l = r.list(g);
+      const l = r.readList(this.sess(r), g);
       if (!l) {
         // il relay ha perso tutto (o è nuovo): il telefono del proprietario rimette scheda e lista
         if (iAmOwnerMain && !st.knownGaps.length) { this.alert(`il relay ${r.id} non ha più la lista d'accesso: ripubblicata`); this.publishList(g); }
@@ -479,23 +497,30 @@ export class Phone {
   invite(g: string, days = 7): Invite {
     const st = this.st(g);
     const i: Invite = { groupId: g, relays: st.relays.slice(), controlHead: st.path[st.path.length - 1], id: this.net.nonce(), expiresAt: this.net.clock.now + days * DAY, signer: this.me, sig: '' };
+    if (this.noSign.has(g)) throw new Error('questo telefono non firma in questo gruppo');
     i.sig = this.d.signRaw(inviteMsg(i));
     return i;
   }
-  /** codice breve che il nuovo arrivato legge sul proprio schermo e il proprietario confronta */
-  get code() { return H('code', this.user.userId).slice(0, 6); }
+  /** Codice breve ricavato da uno userId. Il nuovo arrivato legge il proprio sul suo schermo; il proprietario ricava da sé quello della richiesta e li confronta a voce. */
+  static codeOf(userId: string) { return H('code', userId).slice(0, 6); }
+  get code() { return Phone.codeOf(this.user.userId); }
   requestEntry(inv: Invite): { ok: boolean; why?: string } {
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
     const chain = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId);
     let out: { ok: boolean; why?: string } = { ok: false, why: 'nessun relay raggiungibile' };
-    for (const id of inv.relays) { const r = this.net.get(id); if (r) out = r.requestEntry(inv, this.me, chain, this.code); }
+    for (const id of inv.relays) {
+      const r = this.net.get(id);
+      if (!r) continue;
+      const nonce = r.challenge();
+      out = r.requestEntry(inv, this.me, chain, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) });
+    }
     return out;
   }
-  pendingRequests(g: string): EntryRequest[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)); }
-  /** il proprietario ammette: firma l'AddMember e pubblica la nuova lista */
-  admit(g: string, req: EntryRequest, memberId: string, newcomer: User) {
-    for (const r of this.relaysOf(g)) for (const e of r.identityOf(req.userId)) this.d.add(e);
-    this.d.addMember(g, memberId, newcomer);
+  pendingRequests(g: string): (EntryRequest & { code: string })[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)).map((q) => ({ ...q, code: Phone.codeOf(q.userId) })); }
+  /** il proprietario ammette: legge dal relay la catena d'identità di chi chiede, firma l'AddMember e pubblica la nuova lista */
+  admit(g: string, req: EntryRequest, memberId: string) {
+    for (const r of this.relaysOf(g)) for (const e of r.readIdentity(this.sess(r), req.userId)) this.d.add(e);
+    this.signed(g, () => this.d.addMember(g, memberId, { userId: req.userId } as User));
     this.publishList(g);
     this.push(g);
   }
@@ -522,7 +547,7 @@ export class Phone {
       const r = this.net.get(rid);
       if (!r) continue;
       for (const e of this.d.store.values()) if (e.h.family === 'identity' && e.h.groupId === this.user.userId) r.depositIdentity(e);
-      const nonce = this.net.nonce();
+      const nonce = r.challenge();
       out[rid] = r.putManifest(m, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) }).ok;
     }
     return out;
@@ -536,7 +561,12 @@ export class Phone {
 export function recoverWithWords(user: User, net: Net, extraRelays: string[] = []): { phone: Phone; groups: string[] } {
   const d = user.addDevice();
   const phone = new Phone(d, net);
-  for (const rid of new Set([...net.bootstrap, ...extraRelays])) { const r = net.get(rid); if (r) for (const e of r.identityOf(user.userId)) d.add(e); }
+  for (const rid of new Set([...net.bootstrap, ...extraRelays])) {
+    const r = net.get(rid);
+    if (!r) continue;
+    const nonce = r.challenge();
+    for (const e of r.readIdentityAsRoot(user.userId, { rootPub: user.rootPub, nonce, sig: user.rootSignRaw(H('challenge', r.id, nonce)) })) d.add(e);
+  }
   const found = readManifestsWithWords(user, net, extraRelays);
   for (const [g, relays] of found) phone.hints.set(g, relays);
   return { phone, groups: [...found.keys()].sort() };
@@ -548,7 +578,7 @@ export function readManifestsWithWords(user: User, net: Net, extraRelays: string
   for (const rid of new Set([...net.bootstrap, ...extraRelays])) {
     const r = net.get(rid);
     if (!r) continue;
-    const nonce = net.nonce();
+    const nonce = r.challenge();
     for (const m of r.manifests(user.userId, { rootPub: user.rootPub, nonce, sig: user.rootSignRaw(H('challenge', r.id, nonce)) }))
       for (const gr of m.groups) groups.set(gr.groupId, [...new Set([...(groups.get(gr.groupId) ?? []), ...gr.relays])]);
   }

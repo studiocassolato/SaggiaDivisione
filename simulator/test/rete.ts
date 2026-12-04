@@ -14,7 +14,7 @@ export function entra(g: string, owner: Phone, newcomer: Phone, memberId: string
   if (!res.ok) throw new Error('richiesta rifiutata: ' + res.why);
   const req = owner.pendingRequests(g).find((r) => r.userId === newcomer.user.userId)!;
   if (req.code !== newcomer.code) throw new Error('codice diverso');
-  owner.admit(g, req, memberId, newcomer.user);
+  owner.admit(g, req, memberId);
   return inv;
 }
 

@@ -100,8 +100,11 @@ describe('T14 spegnimento in ognuno dei punti tra i tre passi della firma (I9)',
     t.app.restore(backup); t.app.counters = new Map(contatori); // piattaforma che ripristina anche il keystore
     t.pb1.posted.clear();
     expect(t.app.restart()[t.g]).toBe('pubblica'); // la tabella da sola non può accorgersene
-    t.pb1.pull(t.g); // prima della prima firma: confronto con il proprio ultimo riepilogo sul relay
+    // prima della prima firma l'app confronta da sé il database con il proprio ultimo riepilogo sul relay
+    expect(() => t.firma('tre')).toThrow('questo telefono non firma in questo gruppo');
     expect(t.app.canSign(t.g)).toBe(false);
+    giro(t.all.filter((p) => p !== t.pb1), t.g, 2);
+    expect(t.a1.state(t.g).forkedDevices).toEqual([]); // nessun fork è uscito
     expect(t.pb1.alerts).toContain('database più vecchio delle mie firme: non firmo più finché non mi riarruoli con le 24 parole');
   });
 

@@ -58,7 +58,8 @@ describe('T01 installazione vuota, sole 24 parole, gruppo su un relay fuori dall
     expect(c2.alerts).toContain('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
     expect(c2.groupKind(t.g)).toBe('gruppo passato'); // ne è uscita: resta consultabile
     c2.writeManifest(groups.filter((g) => c2.groupKind(g) === 'gruppo attuale')); // riscrive il manifest con i soli gruppi attuali
-    const dopo = t.boot.manifests(t.carla.userId, { deviceId: c2.me, nonce: 'n', sig: c2.d.signRaw(H('challenge', 'boot', 'n')) }).find((m) => m.device === c2.me)!;
+    const nn = t.boot.challenge();
+    const dopo = t.boot.manifests(t.carla.userId, { deviceId: c2.me, nonce: nn, sig: c2.d.signRaw(H('challenge', 'boot', nn)) }).find((m) => m.device === c2.me)!;
     expect(dopo.groups).toEqual([]);
   });
 });
@@ -89,12 +90,19 @@ describe('T44 blocco dell\'unico telefono e poi recupero: il manifest c\'è anco
     t.net.clock.advance(2 * 30 * DAY);
     expect(readManifestsWithWords(t.carla, t.net).size).toBe(0);
   });
-  test('solo la radice giusta legge il manifest', () => {
+  test('solo la radice giusta legge il manifest, e ogni challenge vale una volta sola', () => {
     const t = rete();
-    const n = t.net.nonce();
-    expect(t.boot.manifests(t.carla.userId, { rootPub: t.bruno.rootPub, nonce: n, sig: t.bruno.rootSignRaw(H('challenge', 'boot', n)) })).toEqual([]);
-    expect(t.boot.manifests(t.carla.userId, { rootPub: t.carla.rootPub, nonce: n, sig: t.bruno.rootSignRaw(H('challenge', 'boot', n)) })).toEqual([]);
-    expect(t.boot.manifests(t.carla.userId, { rootPub: t.carla.rootPub, nonce: n, sig: t.carla.rootSignRaw(H('challenge', 'boot', n)) })).toHaveLength(1);
+    const leggi = (rootPub: string, firma: (m: string) => string, nonce = t.boot.challenge()) => t.boot.manifests(t.carla.userId, { rootPub, nonce, sig: firma(H('challenge', 'boot', nonce)) });
+    expect(leggi(t.bruno.rootPub, (m) => t.bruno.rootSignRaw(m))).toEqual([]);
+    expect(leggi(t.carla.rootPub, (m) => t.bruno.rootSignRaw(m))).toEqual([]);
+    const n = t.boot.challenge();
+    expect(leggi(t.carla.rootPub, (m) => t.carla.rootSignRaw(m), n)).toHaveLength(1);
+    expect(leggi(t.carla.rootPub, (m) => t.carla.rootSignRaw(m), n)).toEqual([]); // la stessa risposta riusata non vale
+    expect(leggi(t.carla.rootPub, (m) => t.carla.rootSignRaw(m), 'inventata-dal-client')).toEqual([]);
+    // un telefono bloccato non legge più l'elenco dei gruppi
+    t.boot.depositIdentity(t.carla.block(t.c1, {}));
+    const n2 = t.boot.challenge();
+    expect(t.boot.manifests(t.carla.userId, { deviceId: t.c1.deviceId, nonce: n2, sig: t.c1.signRaw(H('challenge', 'boot', n2)) })).toEqual([]);
   });
 });
 
@@ -300,6 +308,9 @@ describe('T17 proprietario perso: gruppo nuovo con riporto dei saldi e controllo
     return { ...t, anna2, pn, g2, nuovi };
   }
 
+  // l'abbinamento che Carla calcola DA SÉ: per persona, più quello a mano (Anna ha un'identità nuova) che lei stessa conferma
+  const mappa = (t: ReturnType<typeof vecchioENuovo>) => matchSeats(t.c1.state(t.g), t.c1.state(t.g2), { mA: 'n3' }).map;
+
   test('i posti si abbinano per persona; quello di chi ha cambiato identità si abbina a mano; i saldi tornano al centesimo', () => {
     const t = vecchioENuovo();
     const oldSt = t.b1.state(t.g);
@@ -317,7 +328,7 @@ describe('T17 proprietario perso: gruppo nuovo con riporto dei saldi e controllo
     const nuovo = t.c1.state(t.g2).balances;
     for (const cur of Object.keys(oldSt.balances)) for (const [m, v] of Object.entries(oldSt.balances[cur])) expect(nuovo[cur]?.[map[m]] ?? '0', `${cur} ${m}`).toBe(v);
     // controllo incrociato: Carla, che ha il gruppo vecchio, rifà i conti da sé
-    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values())).toEqual([]);
+    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values(), mappa(t))).toEqual([]);
     expect(t.c1.state(t.g).exists).toBe(true); // il vecchio gruppo resta consultabile
   });
 
@@ -331,7 +342,7 @@ describe('T17 proprietario perso: gruppo nuovo con riporto dei saldi e controllo
     const p = suo.h.payload;
     t.b1.sign(t.g2, 'members', 'ExpenseEdited', { ...p, total: '1', shares: [{ member: p.shares[0].member, amount: '1' }] }, [suo.id], { domain: 'expenses' });
     giro(t.nuovi, t.g2, 3);
-    const diff = checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values());
+    const diff = checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values(), mappa(t));
     expect(diff.length).toBeGreaterThan(0);
     expect(diff.some((d) => d.startsWith('mB '))).toBe(true);
   });
@@ -341,10 +352,10 @@ describe('T17 proprietario perso: gruppo nuovo con riporto dei saldi e controllo
     const { map } = matchSeats(t.b1.state(t.g), t.b1.state(t.g2), { mA: 'n3' });
     carryOver(t.b1, t.g2, t.g, t.b1.state(t.g), map);
     giro(t.nuovi, t.g2, 3);
-    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values())).toEqual([]);
+    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values(), mappa(t))).toEqual([]);
     t.b2.expense(t.g, 'mB', 12, { mB: 6, mC: 6 }); // l'altro telefono di Bruno era rimasto indietro
     giro([t.pb2, t.pc1, t.pb2], t.g, 2);
-    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values()).sort()).toEqual(['mB EUR: nel gruppo vecchio ' + t.c1.state(t.g).balances.EUR.mB + ', riportato ' + (BigInt(t.c1.state(t.g).balances.EUR.mB) - 6n), 'mC EUR: nel gruppo vecchio ' + t.c1.state(t.g).balances.EUR.mC + ', riportato ' + (BigInt(t.c1.state(t.g).balances.EUR.mC) + 6n)].sort());
+    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values(), mappa(t)).sort()).toEqual(['mB EUR: nel gruppo vecchio ' + t.c1.state(t.g).balances.EUR.mB + ', riportato ' + (BigInt(t.c1.state(t.g).balances.EUR.mB) - 6n), 'mC EUR: nel gruppo vecchio ' + t.c1.state(t.g).balances.EUR.mC + ', riportato ' + (BigInt(t.c1.state(t.g).balances.EUR.mC) + 6n)].sort());
   });
 
   test('debito più grande del limite di una singola spesa: più riporti, stesso totale', () => {
@@ -355,7 +366,7 @@ describe('T17 proprietario perso: gruppo nuovo con riporto dei saldi e controllo
     expect(riporti.length).toBeGreaterThan(debtsOf(oldSt.balances).length);
     expect(riporti.every((r) => BigInt(r.h.payload.total) <= 7n)).toBe(true);
     giro(t.nuovi, t.g2, 3);
-    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values())).toEqual([]);
+    expect(checkCarry(t.g, t.c1.state(t.g), t.c1.state(t.g2), t.c1.store.values(), mappa(t))).toEqual([]);
   });
 
   test('posto senza abbinamento: il riporto si ferma e lo dice', () => {
