@@ -26,6 +26,51 @@ export function zeroSum(st: GroupState): string[] {
   return out;
 }
 
+/**
+ * Controllo dei conti INDIPENDENTE dal valutatore: rifà i saldi partendo dagli eventi grezzi
+ * (la versione corrente di ogni spesa e i pagamenti che contano) e li confronta, posto per posto
+ * e valuta per valuta, con quelli calcolati. "La somma fa zero" non basta: +100/-100 e +200/-200
+ * fanno zero entrambi.
+ */
+export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
+  const out: string[] = [];
+  const byId = new Map<Hash, Ev>();
+  for (const e of evs) if (!byId.has(e.id)) byId.set(e.id, e);
+  const model = new Map<string, bigint>();
+  const add = (cur: string, seat: string, d: bigint) => model.set(cur + '|' + seat, (model.get(cur + '|' + seat) ?? 0n) + d);
+  for (const x of st.expenses) {
+    if (x.current === null) continue;
+    const ver = x.versions.find((y) => y.id === x.current);
+    if (!ver || ver.excluded) { out.push('CONTI: la versione corrente di una spesa è una versione esclusa'); continue; }
+    if (x.deleted) continue;
+    const p = byId.get(x.current)!.h.payload;
+    add(p.currency, p.payer, BigInt(p.total));
+    for (const sh of p.shares) add(p.currency, sh.member, -BigInt(sh.amount));
+  }
+  const regView = new Map(st.registrations.map((r) => [r.id, r]));
+  const seenReg = new Set<Hash>();
+  for (const pay of st.payments) {
+    for (const r of pay.registrations) { if (seenReg.has(r)) out.push('PAGAMENTI: registrazione in due pagamenti logici'); seenReg.add(r); }
+    if (!pay.counts) continue;
+    // conta una volta sola, con i dati di una registrazione valida e non annullata che gli appartiene
+    const live = pay.registrations.filter((r) => { const rv = regView.get(r); return rv && !rv.excluded && !rv.voided; });
+    if (!live.length) { out.push('PAGAMENTI: conta un pagamento senza nessuna registrazione valida'); continue; }
+    const p = byId.get(live[0])!.h.payload;
+    for (const r of live) { const q = byId.get(r)!.h.payload; if (q.from !== p.from || q.to !== p.to || q.amount !== p.amount || q.currency !== p.currency) out.push('PAGAMENTI: registrazioni diverse unite nello stesso pagamento'); }
+    add(p.currency, p.from, BigInt(p.amount));
+    add(p.currency, p.to, -BigInt(p.amount));
+  }
+  const got = new Map<string, bigint>();
+  for (const [cur, m] of Object.entries(st.balances)) for (const [seat, val] of Object.entries(m)) got.set(cur + '|' + seat, BigInt(val));
+  for (const k of new Set([...model.keys(), ...got.keys()])) {
+    const a = model.get(k) ?? 0n, b = got.get(k) ?? 0n;
+    if (a !== b) out.push(`CONTI: il saldo ${k} è ${b}, ma rifacendo i conti da capo viene ${a}`);
+    const seat = k.slice(k.indexOf('|') + 1);
+    if (!st.seats.has(seat)) out.push(`CONTI: un saldo è intestato a un posto che non esiste (${seat})`);
+  }
+  return out;
+}
+
 export function checkStory(s: Story, seed = 1): string[] {
   const v: string[] = [];
   const g = s.g;
@@ -33,7 +78,7 @@ export function checkStory(s: Story, seed = 1): string[] {
   // 0. ogni telefono, con la sua vista parziale: i conti tornano e nessun evento è senza stato
   for (const d of s.devices) {
     const st = d.state(g);
-    v.push(...zeroSum(st).map((x) => `${d.name} (vista parziale): ${x}`));
+    v.push(...[...zeroSum(st), ...financeCheck(st, d.store.values())].map((x) => `${d.name} (vista parziale): ${x}`));
     for (const e of d.store.values()) if (e.h.groupId === g && !st.events.has(e.id)) v.push(`NIENTE SPARISCE: ${d.name} ha perso traccia di ${e.h.type}`);
   }
 
@@ -62,11 +107,8 @@ export function checkStory(s: Story, seed = 1): string[] {
   for (const id of ident.devices.keys()) if (!real.has(id)) v.push('IDENTITÀ: esiste un dispositivo non aggiunto con le 24 parole');
   if (ident.devices.size !== real.size) v.push('IDENTITÀ: manca un dispositivo vero');
 
-  // 4. un pagamento logico conta al più una volta, e ogni registrazione sta in un solo pagamento logico
-  const seen = new Set<Hash>();
-  for (const p of st.payments) for (const r of p.registrations) { if (seen.has(r)) v.push('PAGAMENTI: registrazione in due pagamenti logici'); seen.add(r); }
-  const payDelta = new Map<string, bigint>();
-  for (const p of st.payments) if (p.counts) payDelta.set(p.currency + '|' + p.from, (payDelta.get(p.currency + '|' + p.from) ?? 0n) + BigInt(p.amount!));
+  // 4. i conti, rifatti da capo con un calcolo indipendente, danno gli stessi saldi posto per posto
+  v.push(...financeCheck(st, evs));
 
   // 5. chi cita non paga: bloccare un telefono non del proprietario non cambia i motivi "di base"
   //    delle voci degli ALTRI utenti, né le fa sparire
@@ -87,7 +129,7 @@ export function checkStory(s: Story, seed = 1): string[] {
   remedy(s, all);
   const evs2 = [...all.store.values()];
   const fin = evaluate(evs2, g);
-  v.push(...zeroSum(fin));
+  v.push(...zeroSum(fin), ...financeCheck(fin, evs2));
 
   // 6. il ladro è neutralizzato: nessuna sua voce successiva al furto produce effetti
   const byId = new Map<Hash, Ev>(evs2.map((e) => [e.id, e]));

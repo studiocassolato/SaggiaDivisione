@@ -1,8 +1,8 @@
 # Come funziona la chatboard, spiegata semplice
 
-*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
+*Guida introduttiva · bozza 0.7 · 4 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.6 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). Le regole su messaggi, modifiche, conflitti e voci in sospeso sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Le regole sulla **consegna** (relay, buste, riepiloghi, stati "replicata" e "ricevuta") non sono ancora provate: sono il prossimo lavoro del simulatore.
+> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.7 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). Le regole su messaggi, modifiche, conflitti e voci in sospeso sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Le regole sulla **consegna** (relay, buste, riepiloghi, stati "replicata" e "ricevuta") non sono ancora provate: sono il prossimo lavoro del simulatore.
 
 ## L'idea in una frase
 
@@ -102,7 +102,7 @@ Ogni dispositivo pubblica ogni tanto un piccolo riepilogo: "ho tutto fino a qui"
 | **Replicato** | Lo ha, testo compreso, anche il dispositivo di un'altra persona. Da qui in poi sopravvive alla perdita del tuo |
 | **Distribuzione** | Un conteggio, per esempio "3 su 5": tre dispositivi lo hanno, uno è acceso ma non l'ha ancora preso, uno è spento da più di 90 giorni |
 
-L'app scrive "consegnato a tutti" solo quando lo hanno davvero tutti, e sono almeno uno. Se nessuno ha ancora dato notizie non lo scrive: il silenzio non è una conferma. Il conteggio può anche scendere, per esempio quando qualcuno aggiunge un telefono nuovo che deve ancora ricevere tutto.
+L'app scrive "consegnato a tutti" solo quando tutti i dispositivi dichiarano di averlo, e sono almeno uno. È una dichiarazione firmata di ciascun dispositivo, non una prova che lo conserverà. Se nessuno ha ancora dato notizie non lo scrive: il silenzio non è una conferma. Il conteggio può anche scendere, per esempio quando qualcuno aggiunge un telefono nuovo che deve ancora ricevere tutto.
 
 Nessuno di questi stati vuol dire che una persona l'ha letto.
 
@@ -159,4 +159,4 @@ Quando una persona esce, restano validi i suoi messaggi che un altro membro avev
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.7, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

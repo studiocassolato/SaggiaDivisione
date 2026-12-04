@@ -23,6 +23,5 @@ test.todo('T45 relay che nasconde un BlockDevice: gli altri lo ridepositano (S5)
 test.todo('T46 dispositivo recuperato senza registro: checkpoint cifrato per la lista (S1, S7)');
 test.todo('T50 dispositivo principale rubato che salta il contatore della lista (S1)');
 test.todo('T51 migliaia di eventi senza contenuto: checkpoint entro i limiti (S5)');
-test.todo('T60 radice con più di 16 teste note, con e senza Join preparati (E6)');
 test.todo('T62 lista d\'accesso senza il proprietario o con contatore sbagliato (S1)');
 test.todo('T63 checkpoint che attribuisce a un altro dispositivo una testa inventata (I9)');
