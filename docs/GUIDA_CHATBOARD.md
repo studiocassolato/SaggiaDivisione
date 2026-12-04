@@ -86,7 +86,9 @@ Tre cose da sapere, in tutta onestà:
 
 - **Chi ha già letto il messaggio lo ha già letto.** Nessun sistema può cancellarlo dalla memoria o da uno screenshot.
 - **Nella prima versione il testo viene nascosto, non distrutto.** Resta nella memoria dei dispositivi, anche se l'app non lo mostra più.
-- **La distruzione vera del testo è già prevista, ma arriverà dopo.** Ogni riga è fatta di due pezzi: un'**etichetta** firmata (chi l'ha scritta, a quali righe si collega) e il **testo**. Tutto ciò che serve a tenere in ordine il quaderno sta nell'etichetta, quindi il testo si potrà strappare via senza rovinare nulla.
+- **Un'eliminazione è definitiva.** Una modifica arrivata dopo non fa ricomparire il messaggio.
+- **I messaggi sono legati alla tua identità.** Se perdi telefono e 24 parole e rientri con un'identità nuova, i tuoi vecchi messaggi restano, ma non puoi più modificarli né eliminarli.
+- **La distruzione vera del testo è già prevista, ma arriverà dopo.** Ogni riga è fatta di tre pezzi: un'**etichetta** firmata (chi l'ha scritta, a quali righe si collega), una **parte fissa** con i dati che servono alle regole (per esempio gli importi di una spesa) e il **testo** libero. Tutto ciò che serve a tenere in ordine il quaderno sta nell'etichetta, quindi il testo si potrà strappare via senza rovinare nulla.
 
 Perché non subito? Perché distruggere non si può disfare. Se un telefono rubato chiedesse di distruggere tutti i tuoi messaggi e tu lo bloccassi una settimana dopo, quei testi sarebbero già spariti da tutti i dispositivi. Prima di accendere questa funzione vogliamo aver provato con test automatici che i blocchi e i backup si comportino bene.
 

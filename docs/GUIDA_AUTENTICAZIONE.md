@@ -84,7 +84,7 @@ Il numero casuale è diverso ogni volta. Chi intercetta la risposta non può riu
 Il collegamento serve solo a ricevere e spedire. La sicurezza vera sta altrove: **ogni messaggio e ogni spesa portano la firma del dispositivo che li ha creati**. Chi li riceve controlla da solo due cose:
 
 1. la firma è autentica;
-2. quel dispositivo compare nel registro del suo proprietario e non è bloccato.
+2. quel dispositivo compare nel registro del suo proprietario e non è bloccato. Se è stato bloccato, valgono solo le righe che il titolare ha dichiarato buone al momento del blocco; le altre restano visibili, "in sospeso", finché lui non le conferma.
 
 Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare un messaggio a tuo nome né modificarne uno.
 
@@ -126,7 +126,7 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 - **può** scrivere voci nuove a tuo nome, finché non lo blocchi. Dopo il blocco quelle voci finiscono "in sospeso";
 - **non può** cambiare le voci già firmate, tue o di altri: la firma non tornerebbe più;
 - **non può** aggiungere un dispositivo suo né bloccare i tuoi: per quello servono le 24 parole;
-- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo, con le 24 parole annulli quelle mosse;
+- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo il blocco quelle mosse perdono effetto, mentre ciò che i tuoi dispositivi onesti avevano deciso nel frattempo resta in piedi. Se hai dovuto bloccare in fretta proprio il telefono con cui amministravi il gruppo, senza poter indicare fin dove le sue righe erano buone, membri e contenuti restano "in sospeso" (visibili, non persi) finché con le 24 parole non confermi in blocco le decisioni che avevi preso tu;
 - **può leggere** tutto quello che arriva al telefono finché gli altri non ricevono il blocco. Questo è un limite che nessun sistema senza server centrale può togliere: gli altri telefoni, finché non sanno del blocco, continuano a spedire anche a quello rubato. Il blocco ferma ciò che viene dopo e toglie valore a ciò che il ladro ha scritto, ma non può fargli dimenticare ciò che ha già letto.
 
 ## Cosa vede il relay

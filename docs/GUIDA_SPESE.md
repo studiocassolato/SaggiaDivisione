@@ -82,11 +82,13 @@ L'app non decide mai da sola che due righe uguali sono un doppione: due pagament
 
 **Un caso che l'app non può risolvere da sola.** Alice, senza rete, segna "Bob mi ha dato 50 €" sia dal telefono sia dal computer. Sono due righe valide, firmate da chi riceve, e il registro conta 100 € finché qualcuno non interviene. L'app lo mostra a tutti e due come "possibile doppione", e lo tiene in evidenza finché uno dei due non collega le righe, non ne ritira una, o non dice che sono davvero due pagamenti. Il protocollo garantisce che una riga non conti due volte; non può sapere quanti pagamenti sono avvenuti nel mondo reale.
 
-**Se colleghi per sbaglio** due righe che erano pagamenti diversi, il collegamento non si scioglie: si ritira il pagamento e si riscrivono quelli veri.
+**Se colleghi per sbaglio** due righe che erano pagamenti diversi, non esiste un tasto "scollega": si ritira una delle righe collegate e si riscrive il pagamento che manca.
 
 ### Se un pagamento è stato segnato per errore
 
 I pagamenti non si correggono: si ritirano e si riscrivono. Una delle due persone coinvolte può ritirare il pagamento, tutti ricevono la notifica, e il ritiro è definitivo. Se serviva solo cambiare l'importo, si segna un pagamento nuovo.
+
+Ritirare una riga toglie **solo quella riga**. Esempio: Alice e Bob segnano tutti e due lo stesso pagamento da 50 €; Bob si accorge del doppione e ritira la sua riga nello stesso momento in cui Alice le collega. La riga di Alice continua a contare, e i 50 € restano pagati. Per ritirare un pagamento intero l'app ritira tutte le sue righe e te lo dice.
 
 ## Chi può correggere una spesa
 
