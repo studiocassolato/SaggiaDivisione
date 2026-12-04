@@ -103,12 +103,14 @@ describe('relay: chi può leggere e scrivere cosa (S0, S1, S7, S8)', () => {
     const t = rete();
     const s = sess(t, t.c1);
     const body = t.r1.checkpoints(s, t.g).find((c) => c.device === t.c1.deviceId)!.body;
-    const cp = { groupId: t.g, device: t.c1.deviceId, counter: 500, at: t.net.clock.now, expiresAt: t.net.clock.now + 400 * DAY, wraps: [], body };
-    expect(t.r1.putCheckpoint(s, cp)).toMatchObject({ ok: false, why: 'date del checkpoint fuori dai limiti' });
-    expect(t.r1.putCheckpoint(s, { ...cp, expiresAt: t.net.clock.now + 90 * DAY, at: t.net.clock.now + DAY }).ok).toBe(false);
-    const env = { groupId: t.g, sender: t.c1.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.b1.deviceId], event: t.c1.addDeviceEvent, nonce: 'k' };
+    const cp = { groupId: t.g, device: t.c1.deviceId, counter: 500, at: t.net.clock.now, ttl: 400 * DAY, wraps: [], body };
+    expect(t.r1.putCheckpoint(s, cp)).toMatchObject({ ok: false, why: 'durata del checkpoint fuori dai limiti' });
+    // la data la mette il relay: una data nel futuro dichiarata dal telefono non conta (red team RTC-06)
+    expect(t.r1.putCheckpoint(s, { ...cp, ttl: 90 * DAY, at: t.net.clock.now + DAY }).ok).toBe(true);
+    expect(t.r1.checkpoints(s, t.g).find((c) => c.device === t.c1.deviceId)!.at).toBe(t.net.clock.now);
+    const env = { groupId: t.g, sender: t.c1.deviceId, ttl: 30 * DAY, wraps: [t.b1.deviceId], event: t.c1.addDeviceEvent, nonce: 'k' };
     expect(t.r1.postMailbox(s, t.b1.deviceId, { ...env, sender: t.a1.deviceId }).ok).toBe(false);
-    expect(t.r1.postMailbox(s, t.b1.deviceId, { ...env, expiresAt: t.net.clock.now - 1 }).ok).toBe(false);
+    expect(t.r1.postMailbox(s, t.b1.deviceId, { ...env, ttl: -1 }).ok).toBe(false);
     expect(t.r1.postMailbox(s, t.b1.deviceId, { ...env, wraps: Array(65).fill(t.b1.deviceId) }).ok).toBe(false);
     expect(t.r1.postMailbox(s, t.b1.deviceId, env).ok).toBe(true);
     // la data di un elenco dei gruppi la mette il relay: non si può scriverne uno "eterno"
@@ -193,7 +195,7 @@ describe('firma e spegnimenti (I9)', () => {
     const h = { ...base.h, seq: 50 };
     const falso = { id: eventIdOf(h), h, sig: 'firma-falsa' };
     const s = sess(t, t.c1);
-    expect(t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.b1.deviceId], event: falso, nonce: 'z' }).ok).toBe(true);
+    expect(t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, ttl: 30 * DAY, wraps: [t.b1.deviceId], event: falso, nonce: 'z' }).ok).toBe(true);
     t.pb1.sync(t.g);
     expect(app.restart()[t.g]).toBe('pubblica');
     expect(app.canSign(t.g)).toBe(true);
@@ -211,7 +213,8 @@ describe('firma e spegnimenti (I9)', () => {
     expect(app.restart()[t.g]).toBe('completa il passo 2');
     app.sign(t.g, () => t.b1.msg(t.g, 'due'));
     // ma un database avanti di più eventi SENZA una transazione che lo spieghi resta un'anomalia
-    t.b1.msg(t.g, 'fuori procedura 1'); t.b1.msg(t.g, 'fuori procedura 2');
+    // firme fatte scavalcando il processo che firma (un client guasto): qui si stacca il cancello apposta
+    t.b1.gate = null; t.b1.msg(t.g, 'fuori procedura 1'); t.b1.msg(t.g, 'fuori procedura 2');
     expect(app.restart()[t.g]).toBe('non firmare');
   });
 

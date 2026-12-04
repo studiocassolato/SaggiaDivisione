@@ -12,7 +12,7 @@ import { giro, ownChain, rete } from './rete.js';
 type T = ReturnType<typeof rete>;
 const sess = (d: Device, r: VirtualRelay) => r.session(d.deviceId, (m) => d.signRaw(m));
 let n = 0;
-const busta = (t: T, d: Device, o: Partial<Envelope> = {}): Envelope => ({ groupId: t.g, sender: d.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.b1.deviceId], event: d.addDeviceEvent, nonce: 'n' + ++n, ...o });
+const busta = (t: T, d: Device, o: Partial<Envelope> = {}): Envelope => ({ groupId: t.g, sender: d.deviceId, ttl: 30 * DAY, wraps: [t.b1.deviceId], event: d.addDeviceEvent, nonce: 'n' + ++n, ...o });
 const prova = (r: VirtualRelay, firma: (m: string) => string) => { const nonce = r.challenge(); return { nonce, sig: firma(H('challenge', r.id, nonce)) }; };
 /** Dario: membro di un ALTRO gruppo sullo stesso relay. Il relay lo conosce, ma nel gruppo di Anna non c'entra. */
 function conDario(t: T) {
@@ -31,7 +31,7 @@ describe('relay: solo chi è nella lista di QUEL gruppo legge e scrive (S1, S2, 
     const zed = t.w.user('zed'); const z1 = zed.addDevice(); ownChain(t.w, z1);
     expect(new Phone(z1, t.net).requestEntry(t.pa1.invite(t.g)).ok).toBe(true); // una richiesta in sala d'attesa, per avere qualcosa da (non) leggere
     t.r1.depositIdentity(t.anna.block(t.a2, {}));
-    const cp = (d: Device): Checkpoint => ({ ...t.r1.checkpoints(sess(t.c1, t.r1), t.g)[0], device: d.deviceId, counter: 9999, at: t.net.clock.now, expiresAt: t.net.clock.now + 30 * DAY });
+    const cp = (d: Device): Checkpoint => ({ ...t.r1.checkpoints(sess(t.c1, t.r1), t.g)[0], device: d.deviceId, counter: 9999, at: t.net.clock.now, ttl: 30 * DAY });
     // chi è dentro, per confronto
     const ok = sess(t.c1, t.r1);
     expect(t.r1.read(ok, t.g).ok).toBe(true);
@@ -73,10 +73,10 @@ describe('relay: limiti sulle buste e sui riepiloghi (S2, S3, S5)', () => {
     const t = rete();
     const s = sess(t.c1, t.r1);
     const now = t.net.clock.now;
-    expect(t.r1.post(s, busta(t, t.c1, { expiresAt: now + 7 * DAY - 1 }))).toMatchObject({ ok: false, why: 'scadenza fuori dai limiti' });
-    expect(t.r1.post(s, busta(t, t.c1, { expiresAt: now + 90 * DAY + 1 }))).toMatchObject({ ok: false, why: 'scadenza fuori dai limiti' });
-    expect(t.r1.post(s, busta(t, t.c1, { expiresAt: now + 7 * DAY })).ok).toBe(true);
-    expect(t.r1.post(s, busta(t, t.c1, { expiresAt: now + 90 * DAY })).ok).toBe(true);
+    expect(t.r1.post(s, busta(t, t.c1, { ttl: 7 * DAY - 1 }))).toMatchObject({ ok: false, why: 'scadenza fuori dai limiti' });
+    expect(t.r1.post(s, busta(t, t.c1, { ttl: 90 * DAY + 1 }))).toMatchObject({ ok: false, why: 'scadenza fuori dai limiti' });
+    expect(t.r1.post(s, busta(t, t.c1, { ttl: 7 * DAY })).ok).toBe(true);
+    expect(t.r1.post(s, busta(t, t.c1, { ttl: 90 * DAY })).ok).toBe(true);
     expect(t.r1.post(s, busta(t, t.c1, { wraps: Array(65).fill(t.b1.deviceId) }))).toMatchObject({ ok: false, why: 'troppi wrap' });
     expect(t.r1.post(s, busta(t, t.c1, { wraps: Array(64).fill(t.b1.deviceId) })).ok).toBe(true);
     const conta = () => { const r = t.r1.read(s, t.g); return r.ok ? r.items.length : -1; };
@@ -109,7 +109,7 @@ describe('relay: limiti sulle buste e sui riepiloghi (S2, S3, S5)', () => {
     const t = rete();
     const s = sess(t.c1, t.r1);
     const mio = t.r1.checkpoints(s, t.g).find((c) => c.device === t.c1.deviceId)!;
-    const nuovo = { ...mio, at: t.net.clock.now, expiresAt: t.net.clock.now + 30 * DAY };
+    const nuovo = { ...mio, at: t.net.clock.now, ttl: 30 * DAY };
     expect(t.r1.putCheckpoint(s, { ...nuovo, counter: mio.counter })).toMatchObject({ ok: false, why: 'contatore non crescente' });
     const enorme = { ...mio.body, heads: { ...mio.body.heads, x: Array(2000).fill('h'.repeat(32)) } };
     expect(t.r1.putCheckpoint(s, { ...nuovo, counter: mio.counter + 1, body: enorme })).toMatchObject({ ok: false, why: 'checkpoint troppo grande' });

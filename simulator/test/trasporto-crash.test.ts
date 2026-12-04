@@ -75,7 +75,7 @@ describe('T14 spegnimento in ognuno dei punti tra i tre passi della firma (I9)',
     expect(t.app.restart()[t.g]).toBe('non firmare');
     const u = conApp();
     u.firma('zero');
-    u.b1.msg(u.g, 'fuori procedura 1'); u.b1.msg(u.g, 'fuori procedura 2');
+    u.b1.gate = null; u.b1.msg(u.g, 'fuori procedura 1'); u.b1.msg(u.g, 'fuori procedura 2'); // client guasto: scavalca il processo che firma
     expect(u.app.restart()[u.g]).toBe('non firmare');
   });
 
@@ -157,10 +157,10 @@ describe('T63 riepilogo che attribuisce a un altro telefono una testa inventata 
     const s = t.r1.session(t.c1.deviceId, (m) => t.c1.signRaw(m));
     const body = checkpointBody(t.c1.store, t.g, t.c1.state(t.g));
     body.heads[t.b1.deviceId] = ['testa-inventata'];
-    expect(t.r1.putCheckpoint(s, { groupId: t.g, device: t.c1.deviceId, counter: 999, at: t.net.clock.now, expiresAt: t.net.clock.now + 90 * DAY, wraps: t.pc1.recipients(t.g), body }).ok).toBe(true);
+    expect(t.r1.putCheckpoint(s, { groupId: t.g, device: t.c1.deviceId, counter: 999, at: t.net.clock.now, ttl: 90 * DAY, wraps: t.pc1.recipients(t.g), body }).ok).toBe(true);
     // e mette in casella un "evento di Bruno" con una firma che non è la sua
     const falso = { ...t.b1.msg(t.g, 'x', { detached: true }), sig: 'firma-falsa' };
-    t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.b1.deviceId], event: falso, nonce: 'z' });
+    t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, ttl: 30 * DAY, wraps: [t.b1.deviceId], event: falso, nonce: 'z' });
     t.pb1.sync(t.g);
     expect(t.app.canSign(t.g)).toBe(true);
     expect(t.pb1.noSign.size).toBe(0);
@@ -168,7 +168,7 @@ describe('T63 riepilogo che attribuisce a un altro telefono una testa inventata 
     expect(t.pb1.historyStatus(t.g)).toBe('con lacune note'); // l'unico effetto: Bruno vede "forse mi manca qualcosa"
     // un evento DAVVERO firmato dalla chiave di Bruno che il suo database non ha: qui sì che si ferma
     const vero = t.b1.msg(t.g, 'firmato altrove', { detached: true });
-    t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.b1.deviceId], event: vero, nonce: 'z2' });
+    t.r1.postMailbox(s, t.b1.deviceId, { groupId: t.g, sender: t.c1.deviceId, ttl: 30 * DAY, wraps: [t.b1.deviceId], event: vero, nonce: 'z2' });
     t.pb1.sync(t.g);
     expect(t.app.canSign(t.g)).toBe(false);
   });

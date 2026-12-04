@@ -11,7 +11,7 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa un minuto, 292 test)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa due minuti, 338 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
 npm run fuzz:rete # 2.000 partite sulla rete: membri che cambiano, due relay, relay che si comporta male (circa un'ora e dieci nel cloud). NO_SHRINK=1 per fermarsi subito al primo errore senza ridurlo
                   # per rigiocare una partita fallita: FUZZ_SEED e FUZZ_PATH con i valori stampati (es. FUZZ_PATH=148 TRASPORTO_RUNS=2000 NO_SHRINK=1)
@@ -46,6 +46,9 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `test/trasporto-crash.test.ts` | Spegnimenti tra i tre passi della firma, database ripristinato, due firme insieme |
 | `test/trasporto-random.test.ts` | Partite a caso sulla rete con un relay che trattiene, torna indietro e perde tutto |
 | `test/review-interna.test.ts` | I rilievi della review interna del relay finto, uno per test |
+| `test/attacco-opus.test.ts`, `test/attacco-opus-trasporto.test.ts` | Giro di attacco della sera del 4 dicembre: registro e pagamenti (K-01…K-03) e trasporto (T-01…T-05) |
+| `test/review-post-pr10.test.ts` | Le due review esterne della sera del 4 dicembre (RTC-xx, P-xx), un test per rilievo |
+| `test/audit-telefono.test.ts` | Audit del telefono, del processo che firma e del riporto (TEL-01…TEL-07), un test per rilievo |
 | `test/rete.ts` | Il gruppo standard messo in rete: tutti entrano con un invito, niente copie "magiche" tra telefoni |
 
 ## Le regole d'oro

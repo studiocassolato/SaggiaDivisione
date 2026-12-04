@@ -114,7 +114,7 @@ describe('T43 autore che non pubblica mai il testo di un suo messaggio (S5)', ()
 });
 
 describe('T51 valanga di eventi senza testo o firmati con le 24 parole: riepiloghi entro i limiti (S5)', () => {
-  test('messaggi senza testo: al massimo 8 dichiarati, la testa si ferma prima del nono, nessuna copertura falsa', () => {
+  test('messaggi senza testo: al massimo 64 dichiarati, dal sessantacinquesimo nessuna copertura, nessuna copertura falsa', () => {
     const t = rete();
     const msgs: Ev[] = [];
     for (let i = 0; i < 300; i++) { const e = t.b1.msg(t.g, 'm' + i, { auth: t.b1.state(t.g).path.at(-1)!, deps: [] }); t.b1.store.set(e.id, headerOnly(e)); msgs.push(e); }
@@ -123,9 +123,9 @@ describe('T51 valanga di eventi senza testo o firmati con le 24 parole: riepilog
     const st = t.c1.state(t.g);
     const body = checkpointBody(t.c1.store, t.g, st);
     expect(canon(body).length).toBeLessThanOrEqual(LIMITS.checkpointBytes);
-    expect(body.noErasable[t.b1.deviceId].length).toBe(8);
-    expect(covers(body, msgs[7], t.c1.store)).toBe(false); // ce l'ha, ma senza testo
-    expect(covers(body, msgs[8], t.c1.store)).toBe(false); // il nono: la testa dichiarata si ferma prima
+    expect(body.noErasable[t.b1.deviceId].length).toBe(64);
+    expect(covers(body, msgs[63], t.c1.store)).toBe(false); // ce l'ha, ma senza testo
+    expect(covers(body, msgs[64], t.c1.store)).toBe(false); // oltre la soglia
     expect(covers(body, msgs[299], t.c1.store)).toBe(false);
     t.pc1.publishCheckpoint(t.g);
     expect(t.r1.checkpoints(t.r1.session(t.a1.deviceId, (m) => t.a1.signRaw(m)), t.g).some((c) => c.device === t.c1.deviceId)).toBe(true);
@@ -208,7 +208,7 @@ describe('T88 (F-09) chi prenota la risposta e poi tace ritarda gli altri di un 
     const dario = t.w.user('dario'); const d1 = dario.addDevice();
     const s = t.r1.session(d1.deviceId, (m) => d1.signRaw(m));
     expect(t.r1.reserve(s, t.b2.deviceId, 1).ok).toBe(false);
-    expect(t.r1.postMailbox(s, t.b2.deviceId, { groupId: t.g, sender: d1.deviceId, expiresAt: 30 * DAY, wraps: [t.b2.deviceId], event: d1.addDeviceEvent, nonce: 'x' }).ok).toBe(false);
+    expect(t.r1.postMailbox(s, t.b2.deviceId, { groupId: t.g, sender: d1.deviceId, ttl: 30 * DAY, wraps: [t.b2.deviceId], event: d1.addDeviceEvent, nonce: 'x' }).ok).toBe(false);
   });
 });
 
@@ -221,7 +221,7 @@ describe('V6-16 e V6-17: "replicato" è una dichiarazione; l\'atto di nascita ha
     const s = t.r1.session(t.c1.deviceId, (m) => t.c1.signRaw(m));
     const body = checkpointBody(t.c1.store, t.g, t.c1.state(t.g));
     body.heads[t.b1.deviceId] = [e.id];
-    expect(t.r1.putCheckpoint(s, { groupId: t.g, device: t.c1.deviceId, counter: 99, at: t.net.clock.now, expiresAt: t.net.clock.now + 90 * DAY, wraps: t.pc1.recipients(t.g), body }).ok).toBe(true);
+    expect(t.r1.putCheckpoint(s, { groupId: t.g, device: t.c1.deviceId, counter: 99, at: t.net.clock.now, ttl: 90 * DAY, wraps: t.pc1.recipients(t.g), body }).ok).toBe(true);
     t.pb1.pull(t.g);
     expect(t.pb1.delivery(t.g, e.id)).toMatchObject({ replicated: true, reached: 1 }); // è un'attestazione, non una prova
     expect(t.c1.store.has(e.id)).toBe(false);

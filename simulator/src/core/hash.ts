@@ -4,7 +4,8 @@ import { createHash } from 'node:crypto';
 // della specifica: al simulatore serve solo che lo stesso contenuto dia lo stesso hash.
 export function canon(x: unknown): string {
   if (x === null || x === undefined) return 'null';
-  if (typeof x === 'bigint') return JSON.stringify(x.toString());
+  // un intero grande non deve avere lo stesso testo della stringa con le stesse cifre (red team RTC-26)
+  if (typeof x === 'bigint') return x.toString() + 'n';
   if (typeof x !== 'object') return JSON.stringify(x);
   if (Array.isArray(x)) return '[' + x.map(canon).join(',') + ']';
   const o = x as Record<string, unknown>;

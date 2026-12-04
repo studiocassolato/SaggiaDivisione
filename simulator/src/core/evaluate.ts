@@ -76,27 +76,38 @@ function rootAuthentic(e: Ev): boolean {
   return s.kind === 'root' && userIdOf(s.rootPub) === s.userId && e.id === eventIdOf(e.h) && verify(s.rootPub, e.id, e.sig);
 }
 
+/**
+ * Un evento d'identità che conta: AddDevice o BlockDevice nella forma giusta, firmato dalla radice del proprio utente.
+ * Tutto il resto (firma sbagliata, tipo sconosciuto, schema nuovo) è opaco e il telefono non lo fa girare (audit TEL-01).
+ */
+export function identityKind(e: Ev): 'AddDevice' | 'BlockDevice' | null {
+  if (!shaped(e) || !wellFormed(e.h) || e.h.family !== 'identity') return null;
+  if (e.h.schemaVersion !== 1 || e.h.v !== 1) return null; // schema o intestazione sconosciuti: opachi, non aggiungono e non bloccano nulla (E9)
+  // forma di un evento d'identità (I1): niente deps, auth, prev, seq, dominio; un AddDevice non cita nulla, un BlockDevice cita un solo dispositivo
+  if (e.h.deps.length || e.h.auth !== null || e.h.prev !== undefined || e.h.seq !== undefined || e.h.domain !== undefined) return null;
+  if (e.h.refs.length !== (e.h.type === 'BlockDevice' ? 1 : 0)) return null;
+  if (!rootAuthentic(e)) return null;
+  const s = e.h.signer as { kind: 'root'; userId: string };
+  if (e.h.groupId !== s.userId) return null;
+  if (e.h.type === 'AddDevice') {
+    const p = e.h.payload ?? {};
+    if (![1, 2, 3, 4].includes(p.slot)) return null;
+    if (p.role !== 'principal' && p.role !== 'simple') return null;
+    if (typeof p.signPub !== 'string' || !verify(p.signPub, H('enroll', p.signPub), p.pop)) return null;
+    return 'AddDevice';
+  }
+  return e.h.type === 'BlockDevice' ? 'BlockDevice' : null; // tipi d'identità sconosciuti: opachi, non bloccano nulla (E9)
+}
+
 export function evalIdentity(all: Iterable<Ev>): Identity {
   const devices = new Map<Hash, DeviceInfo>();
   const blocks = new Map<Hash, Ev>();
   for (const e of all) {
-    if (!shaped(e) || !wellFormed(e.h) || e.h.family !== 'identity') continue;
-    if (e.h.schemaVersion !== 1 || e.h.v !== 1) continue; // schema o intestazione sconosciuti: opachi, non aggiungono e non bloccano nulla (E9)
-    // forma di un evento d'identità (I1): niente deps, auth, prev, seq, dominio; un AddDevice non cita nulla, un BlockDevice cita un solo dispositivo
-    if (e.h.deps.length || e.h.auth !== null || e.h.prev !== undefined || e.h.seq !== undefined || e.h.domain !== undefined) continue;
-    if (e.h.refs.length !== (e.h.type === 'BlockDevice' ? 1 : 0)) continue;
-    if (!rootAuthentic(e)) continue;
-    const s = e.h.signer as { kind: 'root'; userId: string };
-    if (e.h.groupId !== s.userId) continue;
-    if (e.h.type === 'AddDevice') {
-      const p = e.h.payload ?? {};
-      if (![1, 2, 3, 4].includes(p.slot)) continue;
-      if (p.role !== 'principal' && p.role !== 'simple') continue;
-      if (typeof p.signPub !== 'string' || !verify(p.signPub, H('enroll', p.signPub), p.pop)) continue;
+    const k = identityKind(e);
+    if (k === 'AddDevice') {
+      const p = e.h.payload, s = e.h.signer as { kind: 'root'; userId: string };
       devices.set(e.id, { deviceId: e.id, userId: s.userId, signPub: p.signPub, slot: p.slot, role: p.role, blocks: [] });
-    } else if (e.h.type === 'BlockDevice') {
-      blocks.set(e.id, e);
-    } // tipi d'identità sconosciuti: opachi, non bloccano nulla (E9)
+    } else if (k === 'BlockDevice') blocks.set(e.id, e);
   }
   for (const b of blocks.values()) {
     const d = devices.get(b.h.refs[0]);
@@ -206,6 +217,8 @@ export interface GroupState {
   knownGaps: string[];
   /** le lacune che possono nascondere un anello del registro: solo queste fermano la firma degli anelli (C3, E6) */
   registryGaps: string[];
+  /** membri attuali i cui eventi incompleti potrebbero nascondere un anello: il proprietario può solo rimuoverli (C3) */
+  registryGapAuthors: string[];
   heads: Hash[]; // teste del grafo valutato (per deps, E6)
   /** utilità */
   past(id: Hash): Set<Hash>;
@@ -217,6 +230,20 @@ export interface GroupState {
 
 // ---------------------------------------------------------------- valutazione
 export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions = {}): GroupState {
+  // Una versione d'intestazione non ammessa si sa solo a registro calcolato; chi la cita va scartato a catena (E6),
+  // non lasciato "in attesa" per sempre (red team RTC-10). Si rifà il calcolo con quegli eventi già scartati:
+  // l'insieme cresce soltanto, quindi si ferma.
+  const input = [...all];
+  const refused = new Set<Hash>();
+  for (;;) {
+    const st = evaluateOnce(input, groupId, opts, refused);
+    let grew = false;
+    for (const v of st.events.values()) if (v.status === 'discarded' && v.why === 'versione intestazione non ammessa' && !refused.has(v.id)) { refused.add(v.id); grew = true; }
+    if (!grew || ![...st.events.values()].some((v) => v.status === 'pending')) return st;
+  }
+}
+
+function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, refused: Set<Hash>): GroupState {
   const knownMember = new Set(opts.knownMemberTypes ?? KNOWN_MEMBER_TYPES.map((t) => t + '@1'));
   const knownRegistry = new Set(opts.knownRegistryTypes ?? [...REGISTRY_LINK_TYPES, ...REGISTRY_NOTE_TYPES].map((t) => t + '@1'));
   const knownVersions = new Set(opts.knownHeaderVersions ?? KNOWN_HEADER_VERSIONS);
@@ -265,7 +292,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const empty = (): GroupState => ({
     groupId, exists: false, events: views, path: [], nullLinks: [], registryForks: [], seats: new Map(), relays: [], allowed: [],
     intervals: [], currentMembers: [], balances: {}, expenses: [], messages: [], registrations: [], payments: [],
-    possibleDuplicates: [], forkedDevices: [], orphans: [], toUpdate: [], knownGaps: members.length ? ['gruppo non ancora noto'] : [], registryGaps: members.length ? ['gruppo non ancora noto'] : [], heads: [],
+    possibleDuplicates: [], forkedDevices: [], orphans: [], toUpdate: [], knownGaps: members.length ? ['gruppo non ancora noto'] : [], registryGaps: members.length ? ['gruppo non ancora noto'] : [], registryGapAuthors: [], heads: [],
     past: () => new Set(), seatOfUserAt: () => null, holdersAt: (_a, ids) => ids.map((m) => [m, null]),
     canonical() { return canon({ exists: false, ev: [...views.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) }); },
   });
@@ -315,7 +342,10 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const dev = e.h.signer.deviceId;
     const d = ident.devices.get(dev);
     if (!d || !d.blocks.length) return false;
-    const taken = members.some((x) => x.h.type === 'AcceptControl' && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs?.[0] === e.id);
+    // solo una nota vera della radice del proprietario (firma che verifica, un solo bersaglio), e mai se la radice lo
+    // ha anche annullato: Annul prevale sempre (C2). Una copia con firma inventata non deve riaccendere la pausa (attacco K-03)
+    const rootNote = (x: Ev, type: string) => x.h.type === type && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs.length === 1 && x.h.refs[0] === e.id && rootAuthentic(x);
+    const taken = members.some((x) => rootNote(x, 'AcceptControl')) && !members.some((x) => rootNote(x, 'Annul'));
     if (taken) return false;
     let inside: boolean | null = null;
     for (const b of d.blocks) {
@@ -337,6 +367,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       if (status !== 'evaluated') views.set(e.id, { id: e.id, status, why });
     };
     if (!wellFormed(h)) { set('discarded', 'intestazione malformata (E2)'); continue; }
+    if (refused.has(e.id)) { set('discarded', 'versione intestazione non ammessa'); continue; }
     if (!knownVersions.has(h.v)) { laterVersion.push(e); set('pending', 'versione intestazione sconosciuta'); continue; }
     if (h.family !== 'registry' && h.family !== 'members') { set('discarded', 'famiglia sconosciuta (E2)'); continue; }
     const s = sigOk(e);
@@ -413,6 +444,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     return completeMemo.get(start)!;
   };
   const V: Ev[] = [];
+  const gapCands: Ev[] = [];
   for (const e of [cg, ...members]) {
     if (complete(e.id)) V.push(e);
     else if (selfState.get(e.id) === 'evaluated') {
@@ -420,7 +452,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       knownGaps.add('eventi in attesa');
       // è una lacuna del registro solo se manca un evento del registro o qualcosa sotto il suo `auth`: un contenuto
       // che cita un hash inesistente non può nascondere un anello (review V7-01, red team R-05)
-      if (e.h.family === 'registry' || (e.h.auth && !complete(e.h.auth))) registryGaps.add('anelli del registro in attesa');
+      if (e.h.family === 'registry' || (e.h.auth && !complete(e.h.auth))) gapCands.push(e);
     }
   }
   const inV = new Set(V.map((e) => e.id));
@@ -489,7 +521,10 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   };
 
   // --- livello 2: registro di controllo (C0-C10)
-  const isLinkType = (e: Ev) => e.h.family === 'registry' && REGISTRY_LINK_TYPES.includes(e.h.type) && knownRegistry.has(tk(e));
+  // Un tipo di registro sconosciuto firmato da chi può scrivere anelli arriva qui solo se è del ladro (B7-01): è un
+  // anello senza azione, quindi trasparente (E9, C3), non "un evento che non è un anello" (red team RTC-09)
+  const isLinkType = (e: Ev) => e.h.family === 'registry' && !REGISTRY_NOTE_TYPES.includes(e.h.type)
+    && (knownRegistry.has(tk(e)) ? REGISTRY_LINK_TYPES.includes(e.h.type) : e.h.type !== 'CreateGroup');
   const isLink = (e: Ev) => e === cg || (isLinkType(e) && entitled(e));
   const acceptControl = new Set<Hash>();
   const annul = new Set<Hash>();
@@ -670,7 +705,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     // "da aggiornare" solo se quel Leave, letto, potrebbe avere effetto: un estraneo, un ex membro o un telefono
     // bloccato non devono poter mettere in pausa il gruppo (red team R-07, E9)
     if (!known && allowed.has(tk(e)) && could) toUpdate.add('group');
-    const iv = known ? could : undefined;
+    // un'uscita chiude solo un soggiorno ancora aperto, o uno chiuso da un anello che la conosceva: un Leave firmato
+    // DOPO la rimozione, agganciato al vecchio soggiorno, non chiude nulla (red team RTC-04)
+    const iv = known && could && (could.end === null || inPast(e.id, path[could.end].id)) ? could : undefined;
     if (iv) { iv.closures.push(e.id); leaveEffective.add(e.id); }
     views.set(e.id, { id: e.id, status: 'evaluated', user: u, leaveEffective: !!iv });
   }
@@ -682,6 +719,18 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const concerned = new Set<string>(intervals.map((iv) => iv.user));
     if (owner) concerned.add(owner);
     for (const d of ident.devices.values()) if (d.blocks.length && concerned.has(d.userId)) acceptedSet(d.deviceId);
+  }
+  // Lacune del registro (C3), decise solo dopo aver saputo chi firma (red team RTC-03). Un evento del registro in
+  // attesa conta solo se l'ha firmato chi può scrivere anelli. Un evento con `auth` incompleto conta se è del
+  // proprietario; se è di un membro attuale, ferma le decisioni ma non la rimozione di quel membro
+  // (registryGapAuthors); se è di chi non ha più un posto, o di un telefono bloccato fuori frontiera, non conta.
+  const registryGapAuthors = new Set<string>();
+  for (const e of gapCands) {
+    if (e.h.family === 'registry') { if (entitled(e)) registryGaps.add('anelli del registro in attesa'); continue; }
+    const u = userOf(e);
+    if (!u || blockedOut(e)) continue;
+    if (u === owner) registryGaps.add('anelli del registro in attesa');
+    else if ([...finalState.seats.values()].some((x) => x.holder === u)) registryGapAuthors.add(u);
   }
   const leftUsers = new Set<string>();
   for (const iv of intervals) if (iv.end === null && iv.closures.length) leftUsers.add(iv.user);
@@ -699,7 +748,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const opaque = !knownMember.has(tk(e));
     let why: string | undefined;
     const isAccept = e.h.type === 'Accept' && e.h.domain === 'service';
+    const wantDomain = SERVICE_TYPES.includes(e.h.type) ? 'service' : MESSAGE_TYPES.includes(e.h.type) ? 'chat' : EXPENSE_TYPES.includes(e.h.type) || PAYMENT_TYPES.includes(e.h.type) ? 'expenses' : undefined;
     if (e.h.signer.kind === 'root' && !isAccept) why = 'la radice non firma contenuti (§8.1)';
+    else if (!opaque && wantDomain !== undefined && e.h.domain !== wantDomain) why = 'dominio diverso da quello del tipo (E9)'; // review P-08, RTC-31
     else if (e.h.domain !== 'service' && !allowed.has(tk(e))) why = 'tipo non ammesso (K1)';
     else if (e.h.domain === 'service' && !isBaseService(e) && !allowed.has(tk(e))) why = 'tipo non ammesso (K1)';
     else if (u !== owner) {
@@ -717,7 +768,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       const idx = anchorOf(e);
       const iv = intervalAt(u, idx);
       ivOf.set(e.id, iv);
-      if (iv) { if (iv.closures.some((c) => !inPast(e.id, c))) r.add('b'); }
+      // una rimozione o un cambio titolare colpiscono ciò che la decisione non conosceva; un'uscita colpisce solo ciò che
+      // l'autore ha scritto DOPO averla firmata (chi esce non ritira così i propri atti passati, red team RTC-04)
+      if (iv) { if (iv.closures.some((c) => (leaveEffective.has(c) ? c !== e.id && inPast(c, e.id) : !inPast(e.id, c)))) r.add('b'); }
       else if (intervals.some((x) => x.user === u && x.end !== null && x.end <= idx)) r.add('b');
       else r.add('c');
     }
@@ -958,7 +1011,18 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   }
   // "stesso pagamento": stessi dati E stessa impronta dei posti (le stesse persone ai due capi). Così dopo un cambio di
   // titolare nessuno può fondere un pagamento ricevuto da lui con uno ricevuto da chi occupava il posto prima.
-  const sameFields = (a: Ev, b: Ev) => ['from', 'to', 'amount', 'currency'].every((k) => a.h.payload?.[k] === b.h.payload?.[k]) && canon(a.h.payload?.seen) === canon(b.h.payload?.seen);
+  // "Persona" di un capo del pagamento: quella dell'impronta; se allora il posto era vuoto, il PRIMO titolare assegnato
+  // dopo il punto del registro della registrazione (red team RTC-05: non chiunque occuperà mai quel posto).
+  const personOf = (R: Ev, m: string): string | null => {
+    const seen = R.h.payload?.seen;
+    const x = Array.isArray(seen) ? seen.find((y: unknown) => Array.isArray(y) && y[0] === m) : undefined;
+    if (!x) return null;
+    if (x[1] !== null) return typeof x[1] === 'string' ? x[1] : null;
+    for (let i = anchorOf(R) + 1; i < states.length; i++) { const h = states[i].seats.get(m)?.holder; if (h) return h; }
+    return null;
+  };
+  const sameFields = (a: Ev, b: Ev) => ['from', 'to', 'amount', 'currency'].every((k) => a.h.payload?.[k] === b.h.payload?.[k])
+    && (['from', 'to'] as const).every((k) => personOf(a, a.h.payload[k]) === personOf(b, b.h.payload[k]));
   /** regola dei posti mai assegnati (M3): l'atto vale se F non esiste o se l'atto sta nel passato di F */
   const neverHeldRule = (seatId: string, act: Ev): boolean => {
     const s = finalState.seats.get(seatId);
@@ -985,16 +1049,19 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const rp = R.h.payload ?? {};
     if (!seatExists(rp.from) || !seatExists(rp.to)) continue;
     const seat = roleSeat(e);
-    // red team R-02: conferma e annullamento valgono solo se chi firma è proprio la persona che l'impronta della
-    // registrazione indica su quel posto, oppure se il posto allora era vuoto (lo riceve chi lo occupa dopo, §9.2).
-    // Chi subentra su un posto non tocca i pagamenti di chi c'era prima.
+    // Solo l'ANNULLAMENTO è legato alla persona (§9.2): serve la persona dell'impronta, o, se allora il posto era vuoto,
+    // il primo titolare dopo la registrazione. Chi subentra dopo non annulla i pagamenti di chi c'era prima (R-02,
+    // K-01, RTC-05). Una conferma di chi subentra invece vale: può solo far contare un pagamento a carico del proprio
+    // posto (dopo un Rebind è l'unico modo di confermare ciò che il titolare precedente aveva ricevuto, K-02).
     const ue = base.get(e.id)!.user;
-    const heldBy = (m: string) => Array.isArray(rp.seen) && rp.seen.some((x: unknown) => Array.isArray(x) && x[0] === m && (x[1] === ue || x[1] === null));
+    const heldBy = (m: string) => personOf(R, m) === ue;
     if (e.h.type === 'PaymentConfirmed') {
-      if (seat === null || seat !== rp.to || !heldBy(rp.to)) continue;
+      if (seat === null || seat !== rp.to) continue;
       confirmedRegs.add(t);
       const q = e.h.payload?.sameAs;
-      if (typeof q === 'string' && e.h.refs.includes(q) && regIds.has(q) && !absent(q) && q !== t && sameFields(R, byId.get(q)!)) {
+      // collegare due registrazioni spetta solo alla persona che riceve (impronta, o primo titolare dopo un posto vuoto):
+      // chi subentra conferma, ma non fonde pagamenti ricevuti da altri (RTC-05, T85)
+      if (typeof q === 'string' && personOf(R, rp.to) === ue && e.h.refs.includes(q) && regIds.has(q) && !absent(q) && q !== t && sameFields(R, byId.get(q)!)) {
         const a = find(t), b = find(q);
         if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
       }
@@ -1037,7 +1104,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     seats: finalState.seats, relays: finalState.relays, allowed: [...allowed].sort(), intervals, currentMembers,
     balances: balOut, expenses: expenses.sort((a, b) => (a.id < b.id ? -1 : 1)), messages: messages.sort((a, b) => (a.id < b.id ? -1 : 1)),
     registrations: registrations.sort((a, b) => (a.id < b.id ? -1 : 1)), payments, possibleDuplicates,
-    forkedDevices: [...forked].sort(), orphans: orphans.sort((a, b) => (a.id < b.id ? -1 : 1)), toUpdate: [...toUpdate].sort(), knownGaps: [...knownGaps].sort(), registryGaps: [...registryGaps].sort(), heads,
+    forkedDevices: [...forked].sort(), orphans: orphans.sort((a, b) => (a.id < b.id ? -1 : 1)), toUpdate: [...toUpdate].sort(), knownGaps: [...knownGaps].sort(), registryGaps: [...registryGaps].sort(), registryGapAuthors: [...registryGapAuthors].sort(), heads,
     past, seatOfUserAt, holdersAt,
     canonical() {
       return canon({
@@ -1045,7 +1112,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
         path: st.path, nul: st.nullLinks, seats: [...st.seats.values()].sort((a, b) => (a.memberId < b.memberId ? -1 : 1)),
         relays: st.relays, allowed: st.allowed, iv: st.intervals, cur: st.currentMembers, bal: st.balances, exp: st.expenses,
         msg: st.messages, reg: st.registrations, pay: st.payments, dup: st.possibleDuplicates, fork: st.forkedDevices, upd: st.toUpdate,
-        orph: st.orphans, gaps: st.knownGaps, heads: st.heads, forks: st.registryForks,
+        orph: st.orphans, gaps: st.knownGaps, rgaps: st.registryGaps, rauth: st.registryGapAuthors, heads: st.heads, forks: st.registryForks,
       });
     },
   };

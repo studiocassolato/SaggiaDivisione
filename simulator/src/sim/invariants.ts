@@ -43,6 +43,20 @@ export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
     const ad = sg?.kind === 'device' ? byId.get(sg.deviceId) : undefined;
     return ad && ad.h.family === 'identity' && ad.h.type === 'AddDevice' ? (ad.h.groupId ?? undefined) : undefined;
   };
+  // chi occupava un posto lungo il registro efficace, dal punto (auth) di una registrazione in poi
+  const pathFrom = (R: Ev) => { const i = st.path.indexOf(R.h.auth ?? ''); return st.path.slice(i < 0 ? 0 : i); };
+  const holdersFrom = (R: Ev, m: string) => new Set(pathFrom(R).map((l) => st.holdersAt(l, [m])[0][1]).filter((u): u is string => !!u));
+  /** persona di un capo: quella dell'impronta; se "nessuno" e `first`, il primo titolare dopo la registrazione */
+  const personAt = (R: Ev, m: string, first: boolean): string | null | undefined => {
+    const seen: unknown = R.h.payload?.seen;
+    const x = Array.isArray(seen) ? (seen.find((y: any) => Array.isArray(y) && y[0] === m) as any) : undefined;
+    if (!x) return undefined;
+    if (x[1] !== null || !first) return x[1];
+    for (const l of pathFrom(R).slice(1)) { const h = st.holdersAt(l, [m])[0][1]; if (h) return h; }
+    return null;
+  };
+  /** un atto esercita un ruolo solo se è valido, non in sospeso e non ha avuto i motivi (b) o (c) (K3) */
+  const withRole = (x: Ev) => { const v = st.events.get(x.id); return !!v && v.status === 'evaluated' && !!v.baseValid && !v.activeReasons?.length && !v.rawReasons?.some((r) => r === 'b' || r === 'c'); };
   const model = new Map<string, bigint>();
   const add = (cur: string, seat: string, d: bigint) => model.set(cur + '|' + seat, (model.get(cur + '|' + seat) ?? 0n) + d);
   for (const x of st.expenses) {
@@ -72,14 +86,34 @@ export function financeCheck(st: GroupState, evs: Iterable<Ev>): string[] {
     const yes = pay.registrations.some((rid) => {
       const R = byId.get(rid);
       if (!R) return false;
-      const seen: unknown = R.h.payload?.seen;
-      const holder = Array.isArray(seen) ? (seen.find((x: any) => Array.isArray(x) && x[0] === R.h.payload.to) as any)?.[1] : undefined;
+      const to: string = R.h.payload.to;
+      const holder = personAt(R, to, false);
       if (holder === undefined) return false;
-      if (holder === null) return true;
-      if (userOfSigner(R) === holder) return true;
-      return [...byId.values()].some((c) => c.h.type === 'PaymentConfirmed' && c.h.refs?.[0] === rid && userOfSigner(c) === holder);
+      if (holder === null) {
+        // posto mai assegnato (M3): conta da solo finché non arriva il primo titolare, o se la registrazione lo precede;
+        // un posto rimasto vuoto dopo una rimozione invece aspetta la conferma (red team RTC-11, review P-06)
+        const seat = st.seats.get(to);
+        if (seat?.createdWithoutUser && (seat.firstAssign === null || st.past(seat.firstAssign).has(rid))) return true;
+      } else if (userOfSigner(R) === holder) return true;
+      const ok = holdersFrom(R, to);
+      return [...byId.values()].some((c) => c.h.type === 'PaymentConfirmed' && c.h.refs?.[0] === rid && ok.has(userOfSigner(c) ?? '') && withRole(c));
     });
     if (!yes) out.push('PAGAMENTI: conta un pagamento che chi riceve non ha né registrato né confermato');
+  }
+  // ogni annullamento che ha effetto è firmato dalla persona giusta di uno dei due capi (§9.2): quella dell'impronta,
+  // o il primo titolare dopo un posto vuoto, o chiunque se il posto non è mai stato assegnato (red team RTC-11)
+  for (const rv of st.registrations) {
+    if (!rv.voided) continue;
+    const R = byId.get(rv.id);
+    if (!R) continue;
+    const ok = [...byId.values()].some((x) => x.h.type === 'PaymentVoided' && x.h.refs?.length === 1 && x.h.refs[0] === rv.id && withRole(x) && (['from', 'to'] as const).some((k) => {
+      const m: string = R.h.payload[k];
+      const seat = st.seats.get(m);
+      if (seat?.createdWithoutUser && (seat.firstAssign === null || st.past(seat.firstAssign).has(x.id))) return true;
+      const p = personAt(R, m, true);
+      return !!p && p === userOfSigner(x);
+    }));
+    if (!ok) out.push('PAGAMENTI: una registrazione risulta annullata senza un annullamento della persona giusta');
   }
   const got = new Map<string, bigint>();
   for (const [cur, m] of Object.entries(st.balances)) for (const [seat, val] of Object.entries(m)) got.set(cur + '|' + seat, BigInt(val));
@@ -151,6 +185,10 @@ export function checkStory(s: Story, seed = 1): string[] {
   const evs2 = [...all.store.values()];
   const fin = evaluate(evs2, g);
   v.push(...zeroSum(fin), ...financeCheck(fin, evs2));
+  // 10. a rete calma e dopo il rimedio nessuno è in pausa e nessuna lacuna ferma il proprietario (nelle partite
+  //     nessuno firma tipi nuovi; red team RTC-11)
+  if (fin.toUpdate.length) v.push(`PAUSA: dopo il rimedio il gruppo è ancora da aggiornare (${fin.toUpdate})`);
+  if (fin.registryGaps.length || fin.registryGapAuthors.length) v.push(`LACUNE: dopo il rimedio restano lacune del registro (${fin.registryGaps}${fin.registryGapAuthors})`);
 
   // 6. il ladro è neutralizzato: nessuna sua voce successiva al furto produce effetti
   const byId = new Map<Hash, Ev>(evs2.map((e) => [e.id, e]));

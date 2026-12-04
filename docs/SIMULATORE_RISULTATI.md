@@ -292,3 +292,27 @@ Tutti i test: 292, verdi.
 **Prova lunga sul PC di Nicola (2000 partite sulla rete).** Alla partita 149 un controllo è fallito: "Dario ha 19 eventi su 20". Non era un difetto del protocollo ma del controllo finale. Bruno blocca il suo secondo telefono, che aveva scritto un messaggio mai arrivato a nessuno; il messaggio successivo dello stesso telefono, che gli altri hanno, resta "mancano dati" per sempre, e nessuno lo inoltra a Dario, entrato dopo. È il comportamento giusto: un evento che non si potrà mai valutare non serve a nessuno, e rispedirlo farebbe partire buste all'infinito. Ora il controllo lo sa, e la partita è diventata un test fisso.
 
 Le stesse 2000 partite nel cloud hanno trovato un secondo caso, questo sì un difetto (introdotto dalla correzione V7-07 di oggi): Anna lasciava il turno di risposta nella casella di Bruno perché un altro lo aveva chiesto, ma quell'altro poi non aveva più nulla da mandare, e la sua vecchia richiesta teneva ferma la casella per 10 minuti. Ora una richiesta conta solo se è recente (2 minuti). Anche questa partita è un test fisso.
+
+**Giro di attacco della sera (4 dicembre).** Due agent avversari hanno cercato di rompere le parti nuove (relay finto, telefono, correzioni del giorno). Hanno trovato 8 difetti, tutti corretti:
+
+- **Un estraneo poteva spiare Anna** creando un suo gruppo sullo stesso relay e mettendoci Anna senza chiederle niente: leggeva la sua catena d'identità e poteva disturbare la casella dei suoi telefoni. Ora conta solo chi è entrato davvero nel gruppo.
+- **Una sola chiamata bloccava per sempre la casella di un telefono**: una prenotazione con un numero enorme, poi silenzio. Ora una prenotazione ferma scade.
+- **Il ladro di un telefono poteva restare "accettato" nel registro** con un passaggio di controllo falso o annullato dal proprietario. Ora conta solo quello vero firmato dalla radice e non annullato.
+- **Chi subentra su un posto non poteva confermare i pagamenti ricevuti**: effetto collaterale della correzione di oggi. Ora conferma chi occupa il posto; annulla solo la persona scritta nell'impronta.
+- **Telefoni usa-e-getta** (aggiungi e blocca all'infinito) gonfiavano la catena d'identità e riempivano il relay. Ora il limite di 8 al mese conta anche quelli bloccati.
+- **Nove testi mancanti facevano rispedire messaggi a ogni giro.** Ora il riepilogo ne elenca fino a 64.
+
+Resta aperto, solo nel simulatore: il codice breve usa un hash veloce invece di uno lento. Tutti i test: 303, verdi.
+
+**Le due review esterne della sera (4 dicembre).** Arrivate dopo il giro di attacco, guardavano la versione di prima delle correzioni: 52 rilievi, di cui 4 già chiusi. Dei nuovi, corretti nel simulatore e nel testo:
+
+- **Bruno poteva ancora impedire ad Anna di rimuoverlo**, citando nel posto giusto un evento inesistente. Ora conta chi ha firmato: un buco creato da un membro ferma le decisioni di Anna, ma non la rimozione di quel membro; dopo la rimozione non conta più.
+- **Un ex membro si riprendeva dei soldi** con un'uscita "tardiva" che faceva perdere valore alle sue vecchie conferme. Ora un'uscita non tocca ciò che l'autore aveva già scritto.
+- **Un pagamento a un posto vuoto** poteva essere annullato da chiunque occupasse quel posto in futuro. Ora agisce solo il primo titolare dopo il pagamento.
+- **Un orologio avanti di un millesimo di secondo** faceva rifiutare buste e riepiloghi. Ora il telefono dice "valido per 90 giorni" e la data la mette il relay; per gli inviti c'è una tolleranza di 5 minuti.
+- **Chi veniva rimosso mentre era spento** a volte non se ne accorgeva; **dopo una perdita dati il relay dimenticava gli ex membri**. Corretti tutti e due.
+- I **controlli automatici delle partite** ora rifanno da sé chi ha firmato ogni annullamento e ogni conferma. Prova: con l'errore "conferma chiunque" reintrodotto apposta, le partite a caso se ne accorgono in meno di un secondo.
+
+Restano aperte soprattutto le regole da scrivere prima del formato dei byte e della crittografia vera (parole di recupero, chiavi, codici brevi). Tutti i test: 326, verdi.
+
+**Audit del telefono (Trail of Bits, 5 dicembre).** Un audit fatto con le skill Trail of Bits su telefono, processo che firma e riporto (`audit/2026-12-05-telefono-keystore-riporto.md`) ha trovato 7 problemi: 1 alto, 2 medi, 4 bassi. Li abbiamo riprodotti tutti con un test: tutti veri. Il più serio: un altro membro poteva infilare nel telefono di una persona un finto "documento d'identità", che poi girava tra i telefoni e faceva rifiutare per sempre le sue richieste di entrare in gruppi nuovi, anche dopo il recupero con le 24 parole. Ora il telefono non tiene ciò che non verifica e il relay non butta via una richiesta intera per un elemento sbagliato. Gli altri: un riporto interrotto a metà raddoppiava i debiti se rilanciato; alcune firme scavalcavano il processo che firma e al riavvio il telefono smetteva di firmare; la seconda difesa risultava fatta anche con l'accesso negato; tre problemi minori su ammissione, richiesta con due relay e firme di chi non è membro. Correzioni nel file delle decisioni 0.7, §10; test in `test/audit-telefono.test.ts`. Tutti i test: 338, verdi.

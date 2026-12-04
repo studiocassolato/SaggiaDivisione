@@ -353,10 +353,12 @@ describe('B7-01: tipo di registro sconosciuto firmato da un telefono principale 
     expect(b1.state(g).toUpdate).toEqual(['group']); // prima del blocco è giusto così (E9)
     anna.block(a2, { [g]: buono.id }); w.syncAll();
     expect(b1.state(g).toUpdate).toEqual([]);
-    const an = anna.annul(a1, g, boh.id); w.syncAll();
-    expect(b1.state(g).events.get(an.id)?.status).toBe('evaluated');
-    anna.acceptControl(a1, g, boh.id); w.syncAll(); // ripreso dalla radice: torna a contare, quindi da aggiornare
+    const ac = anna.acceptControl(a1, g, boh.id); w.syncAll(); // ripreso dalla radice: torna a contare, quindi da aggiornare
     expect(b1.state(g).toUpdate).toEqual(['group']);
+    const an = anna.annul(a1, g, boh.id); w.syncAll(); // Annul prevale sempre (C2): di nuovo senza azione
+    expect(b1.state(g).events.get(an.id)?.status).toBe('evaluated');
+    expect(b1.state(g).events.get(ac.id)?.status).toBe('evaluated');
+    expect(b1.state(g).toUpdate).toEqual([]);
   });
 });
 
@@ -378,7 +380,7 @@ describe('V7-08 = R-15.1: il blocco firmato da un ex membro arriva al gruppo', (
 
 const sessOf = (d: any, r: VirtualRelay) => r.session(d.deviceId, (m: string) => d.signRaw(m));
 type T = ReturnType<typeof rete>;
-const envOf = (t: T, from: any, event: Ev, wraps: string[]): Envelope => ({ groupId: t.g, sender: from.deviceId, expiresAt: t.net.clock.now + 90 * DAY, wraps, event, nonce: t.net.nonce() });
+const envOf = (t: T, from: any, event: Ev, wraps: string[]): Envelope => ({ groupId: t.g, sender: from.deviceId, ttl: 90 * DAY, wraps, event, nonce: t.net.nonce() });
 const strip = (e: Ev): Ev => ({ id: e.id, h: e.h, sig: e.sig });
 /** telefono nuovo di Carla quando le buste sul relay sono scadute: lo storico passa solo dalla casella (S7) */
 function telefonoNuovo(t: T) {

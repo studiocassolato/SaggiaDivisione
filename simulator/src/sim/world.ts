@@ -127,8 +127,16 @@ export class Device extends Replica {
   /** firma grezza con la chiave del dispositivo (oggetti di trasporto: buste, checkpoint, liste, inviti) */
   signRaw(msg: string): string { return sign(this.secret, msg); }
 
+  /** se c'è, il processo che firma (I9, keystore.ts): ogni firma normale di un evento di gruppo passa da lì */
+  gate: ((g: string, make: () => Ev) => Ev) | null = null;
+  private inGate = false;
+  insideGate<T>(f: () => T): T { const was = this.inGate; this.inGate = true; try { return f(); } finally { this.inGate = was; } }
+
   /** Firma grezza: un client onesto usa i valori predefiniti; un avversario li forza. */
   sign(groupId: string, family: Family, type: string, payload: any, refs: Hash[] = [], o: SignOpts & { domain?: Domain } = {}): Ev {
+    // firma onesta fuori dal processo che firma (per esempio dentro una funzione di libreria): la faccio passare da lì.
+    // Le firme che forzano prev/seq o non si salvano sono quelle di un client guasto o di un avversario (audit TEL-03)
+    if (this.gate && !this.inGate && o.prev === undefined && o.seq === undefined && !o.detached) return this.gate(groupId, () => this.sign(groupId, family, type, payload, refs, o));
     // lo stato si calcola solo se serve (un avversario che forza auth e deps non ne ha bisogno)
     const st = o.auth !== undefined && o.deps !== undefined ? null : this.state(groupId);
     const lastEv = this.last.get(groupId);

@@ -55,17 +55,17 @@ describe('telefono: buste e riepiloghi (S2, S5)', () => {
     expect(dopo.at).toBe(t.net.clock.now);
   });
 
-  test('messaggi senza testo: con 8 la testa va oltre, dal nono si ferma', () => {
-    for (const quanti of [8, 9]) {
+  test('messaggi senza testo: con 64 tutto elencato, dal sessantacinquesimo non si copre più chi dichiara un testo', () => {
+    for (const quanti of [64, 65]) {
       const t = rete();
       const msgs: Ev[] = [];
       for (let i = 0; i < quanti; i++) { const e = t.b1.msg(t.g, 'm' + i); t.c1.add(headerOnly(e)); msgs.push(e); }
       const dopo = t.b1.msg(t.g, 'con testo'); t.c1.add(dopo);
       const body = checkpointBody(t.c1.store, t.g, t.c1.state(t.g));
-      expect(body.noErasable[t.b1.deviceId]).toHaveLength(8);
-      if (quanti === 8) expect(covers(body, dopo, t.c1.store), '8 senza testo').toBe(true);
+      expect(body.noErasable[t.b1.deviceId]).toHaveLength(64);
+      if (quanti === 64) expect(covers(body, dopo, t.c1.store), '64 senza testo').toBe(true);
       else {
-        expect(covers(body, msgs[8], t.c1.store), 'il nono').toBe(false);
+        expect(covers(body, msgs[64], t.c1.store), 'il sessantacinquesimo').toBe(false);
         expect(covers(body, dopo, t.c1.store), 'dopo il nono').toBe(false);
       }
     }

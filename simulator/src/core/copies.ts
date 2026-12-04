@@ -7,7 +7,8 @@ import type { Ev } from './types.js';
 
 /** Toglie la parte cancellabile se non corrisponde all'hash dichiarato: è come non averla. */
 export function cleanCopy(e: Ev): Ev {
-  if (e.erasable === undefined || e.h.erasableHash === H('erasable', e.erasable)) return e;
+  // la parte cancellabile è un testo: ["ciao"] darebbe lo stesso hash di "ciao" (red team RTC-26)
+  if (e.erasable === undefined || (typeof e.erasable === 'string' && e.h.erasableHash === H('erasable', e.erasable))) return e;
   return { id: e.id, h: e.h, sig: e.sig };
 }
 
