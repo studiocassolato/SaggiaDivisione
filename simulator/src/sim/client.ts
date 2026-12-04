@@ -136,6 +136,9 @@ export interface Delivery { saved: true; replicated: boolean; reached: number; w
 export type HistoryStatus = 'non verificabile, nessuna fonte' | 'con lacune note' | 'allineato a una sola fonte' | `allineato a ${number} fonti`;
 
 export class Phone {
+  /** quanto l'orologio di questo telefono è avanti (o indietro, se negativo) rispetto al relay */
+  skew = 0;
+  now() { return this.net.clock.now + this.skew; }
   cursors = new Map<string, { epoch: string; offset: number; hash: Hash }>();
   closed = new Set<Hash>(); // outbox chiusa: l'evento è "replicato"
   private membersSeen = new Map<string, string>();
@@ -184,7 +187,7 @@ export class Phone {
     return [...id.devices.values()].filter((x) => st.currentMembers.includes(x.userId) && id.access(x.deviceId) === 'active').map((x) => x.deviceId).sort();
   }
   private envelope(g: string, e: Ev, wraps: Hash[], days = 90): Envelope {
-    return { groupId: g, sender: this.me, expiresAt: this.net.clock.now + days * DAY, wraps, event: e, nonce: this.net.nonce() };
+    return { groupId: g, sender: this.me, ttl: days * DAY, wraps, event: e, nonce: this.net.nonce() };
   }
   /** eventi che questo telefono deve far arrivare agli altri: quelli firmati da lui, e quelli firmati qui con le 24 parole */
   private outbox(g: string): Ev[] {
@@ -233,10 +236,10 @@ export class Phone {
       for (const e of this.outbox(g)) {
         const k = r.id + '|' + e.id;
         const exp = this.posted.get(k);
-        if (exp !== undefined && exp - this.net.clock.now > DAY) continue;
+        if (exp !== undefined && exp - this.now() > DAY) continue;
         for (let i = 0; i < wraps.length; i += LIMITS.wraps) { // oltre 64 destinatari: più buste con lo stesso evento
           const env = this.envelope(g, e, wraps.slice(i, i + LIMITS.wraps));
-          if (r.post(s, env).ok) { this.posted.set(k, env.expiresAt); if (!this.avail.has(e.id)) this.avail.set(e.id, this.net.clock.now); }
+          if (r.post(s, env).ok) { this.posted.set(k, this.now() + env.ttl); if (!this.avail.has(e.id)) this.avail.set(e.id, this.net.clock.now); }
         }
       }
     }
@@ -252,12 +255,15 @@ export class Phone {
         for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
         const st = this.st(g);
         if (st.exists && !st.currentMembers.includes(this.user.userId)) this.alert('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
+        // due telefoni sullo stesso posto (I5): sono "in eccesso" tutti e due, va bloccato uno (red team RTC-36)
+        else if (this.ident().access(this.me) === 'excess') this.alert('questo telefono e un altro occupano lo stesso posto: bloccane uno con le 24 parole');
         else this.alert(`accesso negato da ${r.id}: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro`);
         continue;
       }
       const ck = r.id + '|' + g;
       let res = r.read(s, g, this.cursors.get(ck));
-      if (res.ok && res.reset) { this.resets++; this.cursors.delete(ck); res = r.read(s, g); } // rileggo da zero: i doppioni si riconoscono dall'eventId
+      // relay tornato indietro o nuova epoch: le mie buste di prima potrebbero non esserci più, le ripubblico (RTC-35)
+      if (res.ok && res.reset) { this.resets++; this.cursors.delete(ck); for (const k of [...this.posted.keys()]) if (k.startsWith(r.id + '|')) this.posted.delete(k); res = r.read(s, g); } // rileggo da zero: i doppioni si riconoscono dall'eventId
       if (res.ok) for (const it of res.items) {
         const ev = openEnv(it.env, this.me);
         if (ev) this.incoming(ev);
@@ -316,7 +322,7 @@ export class Phone {
       if (this.cpLast.get(key) === sig && this.cpAt.get(key) === this.net.clock.now) continue;
       // un solo contatore per gruppo, lo stesso su tutti i relay: chi mi legge da due relay sa qual è il più recente
       counter ||= (this.cpCounter.get(g) ?? 0) + 1;
-      const res = r.putCheckpoint(s, { groupId: g, device: this.me, counter, at: this.net.clock.now, expiresAt: this.net.clock.now + LIMITS.checkpointDays * DAY, wraps, body });
+      const res = r.putCheckpoint(s, { groupId: g, device: this.me, counter, ttl: LIMITS.checkpointDays * DAY, wraps, body });
       if (res.ok) { this.cpCounter.set(g, counter); this.cpLast.set(key, sig); this.cpAt.set(key, this.net.clock.now); }
     }
     // S7: la richiesta di storico è il riepilogo stesso; dopo 7 giorni senza risposta lo si dice all'utente
@@ -375,7 +381,8 @@ export class Phone {
         // un evento che risulta scoperto solo per la soglia "oltre i testi mancanti" (noErasableFrom) si manda una volta
         // sola a quel dispositivo, non a ogni suo riepilogo nuovo: altrimenti partirebbero buste per sempre (attacco T-04)
         const beyond = (e: Ev) => { const d = signerDevice(e); const f = d ? c.body.noErasableFrom?.[d] : undefined; return f !== undefined && e.h.erasableHash !== undefined && (e.h.seq ?? 0) >= f; };
-        const key = (e: Ev) => (longRoots && !signerDevice(e) && e !== cg ? `${c.device}|radici|${e.id}` : beyond(e) ? `${c.device}|testo|${e.id}` : `${c.device}|${c.counter}|${e.id}`);
+        // (una volta per ogni suo conto diverso degli eventi radice, non una volta per sempre: red team RTC-23)
+        const key = (e: Ev) => (longRoots && !signerDevice(e) && e !== cg ? `${c.device}|radici|${c.body.roots.count}|${c.body.roots.hash}|${e.id}` : beyond(e) ? `${c.device}|testo|${e.id}` : `${c.device}|${c.counter}|${e.id}`);
         const todo = mine.filter((e) => {
           if (covers(c.body, e, this.d.store, myRoots)) return false;
           // gli manca il testo e non l'ho nemmeno io: non c'è nulla da rispedire
@@ -414,7 +421,14 @@ export class Phone {
     const sources = this.validCps(g).filter((c) => { const u = id.devices.get(c.device)?.userId; return u !== undefined && u !== this.user.userId && c.body.hasCreateGroup && id.access(c.device) === 'active' && (!st.exists || st.currentMembers.includes(u)); });
     if (!sources.length) return 'non verificabile, nessuna fonte';
     const pending = [...st.events.values()].some((v) => v.status === 'pending');
-    const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h))) || (c.body.roots.ids ?? []).some((h) => !this.d.store.has(h)));
+    // una fonte con più eventi radice, o con una catena d'identità più lunga della mia (o lunga uguale ma diversa),
+    // dice che mi manca qualcosa anche quando il riepilogo non elenca gli id (review P-04, red team RTC-23)
+    const myRoots = rootSummary(this.d.store, g, st);
+    const myId = (u: string) => { const ids = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort(); return { count: ids.length, hash: H('ids', ...ids) }; };
+    const ahead = (his: { count: number; hash: string }, mine: { count: number; hash: string }) => his.hash !== mine.hash && his.count >= mine.count;
+    const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h)))
+      || (c.body.roots.ids ? c.body.roots.ids.some((h) => !this.d.store.has(h)) : ahead(c.body.roots, myRoots))
+      || Object.entries(c.body.identity).some(([u, sum]) => ahead(sum, myId(u))));
     const noText = [...this.d.store.values()].some((e) => e.h.groupId === g && e.h.erasableHash !== undefined && e.erasable === undefined);
     if (!st.exists || st.knownGaps.length || pending || unknownHead || noText) return 'con lacune note';
     const n = new Set(sources.map((c) => id.devices.get(c.device)!.userId)).size;
@@ -439,6 +453,8 @@ export class Phone {
         signer: o.root ? { kind: 'root', userId: o.root.userId, rootPub: o.root.rootPub } : { kind: 'device', deviceId: this.me }, sig: '',
       };
       if (!cur && cg) l.card = { creator: st.owner!, createGroupId: cg.id };
+      const former = [...new Set(st.intervals.map((iv) => iv.user))].filter((u) => !users.includes(u)).sort();
+      if (former.length) l.former = former;
       l.sig = o.root ? o.root.rootSignRaw(listHash(l)) : this.d.signRaw(listHash(l));
       if (cur) this.farewell(g, r, cur.users.filter((u) => !users.includes(u)));
       const res = r.publishList(l, cur ? [] : [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId));
@@ -467,7 +483,11 @@ export class Phone {
       const exit = st.path[last.end!];
       if (!exit) continue;
       const need = new Set<Hash>([...st.past(exit), exit]);
-      const evs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
+      // con le catene d'identità di chi ha firmato quegli eventi: dopo la lista nuova il relay non gliele fa più leggere,
+      // e senza di loro un telefono nuovo o un membro entrato nel frattempo restano "da verificare" (review P-03)
+      const groupEvs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
+      const signers = new Set<string>(groupEvs.map((e) => (e.h.signer.kind === 'root' ? e.h.signer.userId : id.devices.get(e.h.signer.deviceId)?.userId)).filter((u): u is string => !!u));
+      const evs = [...[...this.d.store.values()].filter((e) => e.h.family === 'identity' && signers.has(e.h.groupId ?? '')), ...groupEvs];
       for (const dv of id.devices.values()) {
         if (dv.userId !== u || id.access(dv.deviceId) !== 'active') continue;
         const c = cps.get(dv.deviceId);
@@ -502,7 +522,7 @@ export class Phone {
   followInvite(inv: Invite): boolean {
     const st = this.st(inv.groupId), id = this.ident();
     const dv = id.devices.get(inv.signer);
-    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
+    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt + LIMITS.clockSkew <= this.now() || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
     return true;
   }
@@ -542,7 +562,7 @@ export class Phone {
   // ------------------------------------------------------------------ S8 inviti
   invite(g: string, days = 7): Invite {
     const st = this.st(g);
-    const i: Invite = { groupId: g, relays: st.relays.slice(), controlHead: st.path[st.path.length - 1], id: this.net.nonce(), expiresAt: this.net.clock.now + days * DAY, signer: this.me, sig: '' };
+    const i: Invite = { groupId: g, relays: st.relays.slice(), controlHead: st.path[st.path.length - 1], id: this.net.nonce(), expiresAt: this.now() + days * DAY, signer: this.me, sig: '' };
     if (this.noSign.has(g)) throw new Error('questo telefono non firma in questo gruppo');
     i.sig = this.d.signRaw(inviteMsg(i));
     return i;

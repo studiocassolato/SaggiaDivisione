@@ -81,7 +81,8 @@ export function checkCarry(oldG: string, oldSt: GroupState, newSt: GroupState, n
     c[debtor] = (c[debtor] ?? 0n) - BigInt(p.total);
   }
   for (const cur of new Set([...Object.keys(oldSt.balances), ...Object.keys(carried)])) {
-    const a = oldSt.balances[cur] ?? {}, b = carried[cur] ?? {};
+    // oggetti senza prototipo: un posto chiamato "constructor" o "__proto__" non deve far cadere il controllo (RTC-33)
+    const a = oldSt.balances[cur] ?? Object.create(null), b = carried[cur] ?? Object.create(null);
     for (const m of [...new Set([...Object.keys(a), ...Object.keys(b)])].sort()) {
       const want = BigInt(a[m] ?? '0'), got = b[m] ?? 0n;
       if (want !== got) diffs.push(`${m} ${cur}: nel gruppo vecchio ${want}, riportato ${got}`);

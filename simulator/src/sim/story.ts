@@ -154,6 +154,12 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
         const waiting = [...ident.devices.values()].some((x) => x.userId === owner.userId && x.blocks.length > 0 && !x.blocks.some((b) => b.h.payload?.frontiers?.[g] !== undefined)
           && [...d.store.values()].some((e) => e.h.groupId === g && e.h.signer.kind === 'device' && e.h.signer.deviceId === x.deviceId));
         if (waiting) break;
+        // C3: con lacune dovute a eventi di un membro, l'unica decisione firmabile è rimuovere quel membro
+        if (st.registryGapAuthors.length) {
+          const t = pick([...st.seats.values()].filter((x) => x.holder && st.registryGapAuthors.includes(x.holder)).map((x) => x.memberId), m.c);
+          if (t) { d.removeMember(g, t); note('registro: rimuove chi ha creato la lacuna'); }
+          break;
+        }
         const sub = m.b % 6;
         const target = pick(seats.filter((x) => x !== 'm0'), m.c);
         if (sub === 0) d.addMember(g, 'mN' + ++seatN);

@@ -380,7 +380,7 @@ describe('V7-08 = R-15.1: il blocco firmato da un ex membro arriva al gruppo', (
 
 const sessOf = (d: any, r: VirtualRelay) => r.session(d.deviceId, (m: string) => d.signRaw(m));
 type T = ReturnType<typeof rete>;
-const envOf = (t: T, from: any, event: Ev, wraps: string[]): Envelope => ({ groupId: t.g, sender: from.deviceId, expiresAt: t.net.clock.now + 90 * DAY, wraps, event, nonce: t.net.nonce() });
+const envOf = (t: T, from: any, event: Ev, wraps: string[]): Envelope => ({ groupId: t.g, sender: from.deviceId, ttl: 90 * DAY, wraps, event, nonce: t.net.nonce() });
 const strip = (e: Ev): Ev => ({ id: e.id, h: e.h, sig: e.sig });
 /** telefono nuovo di Carla quando le buste sul relay sono scadute: lo storico passa solo dalla casella (S7) */
 function telefonoNuovo(t: T) {

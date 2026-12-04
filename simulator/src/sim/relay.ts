@@ -19,23 +19,27 @@ export const LIMITS = {
   addDevicePer30d: 8, extraBlocksPer30d: 4, envPerDeviceHour: 600, envPerUserDay: 5000,
   mailboxBytes: 200_000_000, requestsPerInvite: 5, pendingPerInviter: 10, inviteMaxDays: 7,
   manifestBytes: 16_000, manifestMonths: 36, reservationIdle: 60 * SEC, reservationWait: 10 * MIN,
+  clockSkew: 5 * MIN, // tolleranza sull'orologio di chi scrive, dove resta una data (inviti)
 };
 
 export interface AccessList {
   groupId: string; relayId: string; users: string[]; counter: number; prevHash: Hash | null;
   fromLink: Hash; // anello del registro da cui è ricavata (opaco per il relay)
   card?: { creator: string; createGroupId: Hash }; // solo con la prima lista
+  former?: string[]; // ex membri secondo il registro: non entrano, ma possono depositare blocchi e la loro identità resta leggibile (S0, S5)
   signer: Signer; sig: string;
 }
 export const listHash = (l: AccessList) => H('list', canon({ ...l, sig: undefined }));
 
 export interface Envelope {
-  groupId: string; sender: Hash; expiresAt: number;
+  groupId: string; sender: Hash;
+  ttl: number; // durata scelta da chi scrive (ms): il telefono non dichiara date (red team RTC-06)
+  expiresAt?: number; // la mette il relay, con il suo orologio, quando accetta la busta
   wraps: Hash[]; // dispositivi che possono aprirla (nel protocollo vero: chiavi sigillate, senza nomi)
   event: Ev; // "cifrato": lo legge solo chi sta in wraps (vedi open())
   nonce: string;
 }
-export const envHash = (e: Envelope) => H('env', canon({ g: e.groupId, s: e.sender, x: e.expiresAt, w: e.wraps, e: e.event.id, er: e.event.erasable !== undefined, n: e.nonce }));
+export const envHash = (e: Envelope) => H('env', canon({ g: e.groupId, s: e.sender, x: e.ttl, w: e.wraps, e: e.event.id, er: e.event.erasable !== undefined, n: e.nonce }));
 /** Aprire una busta: riesce solo a un dispositivo per cui esiste un wrap. */
 export const open = (env: Envelope, deviceId: Hash): Ev | null => (env.wraps.includes(deviceId) ? env.event : null);
 
@@ -47,7 +51,9 @@ export interface CheckpointBody {
   roots: { ids?: Hash[]; count: number; hash: Hash }; // eventi firmati da radici
   identity: Record<string, { count: number; hash: Hash }>; // per membro: riepilogo della catena d'identità
 }
-export interface Checkpoint { groupId: string; device: Hash; counter: number; at: number; expiresAt: number; wraps: Hash[]; body: CheckpointBody }
+/** `at` ed `expiresAt` li mette il relay quando accetta il riepilogo; chi scrive dichiara solo la durata (`ttl`). */
+export interface Checkpoint { groupId: string; device: Hash; counter: number; ttl: number; at: number; expiresAt: number; wraps: Hash[]; body: CheckpointBody }
+export type CheckpointIn = Omit<Checkpoint, 'at' | 'expiresAt'> & { at?: number; expiresAt?: number };
 
 export interface Invite { groupId: string; relays: string[]; controlHead: Hash; id: string; expiresAt: number; signer: Hash; sig: string }
 export const inviteMsg = (i: Invite) => H('invite', canon({ ...i, sig: undefined }));
@@ -257,20 +263,24 @@ export class VirtualRelay {
     this.s.lists.set(l.groupId, l);
     const ever = this.s.everListed.get(l.groupId) ?? new Set<string>();
     for (const u of l.users) ever.add(u);
+    // gli ex membri dichiarati dal proprietario: dopo una perdita dati il relay non li dimentica (review P-05)
+    const j = this.s.joined.get(l.groupId) ?? new Set<string>();
+    for (const u of l.former ?? []) if (typeof u === 'string') { ever.add(u); j.add(u); }
     this.s.everListed.set(l.groupId, ever);
+    this.s.joined.set(l.groupId, j);
     return { ok: true };
   }
 
   // ------------------------------------------------------------------ S2/S3 buste
   private log(g: string) { let l = this.s.logs.get(g); if (!l) { l = { epoch: `${this.id}/e${++this.epochN}`, entries: [] }; this.s.logs.set(g, l); } return l; }
   private expire() {
-    for (const l of this.s.logs.values()) for (const e of l.entries) if (e.env && e.env.expiresAt <= this.clock.now) e.env = null; // resta l'hash, sparisce la busta
+    for (const l of this.s.logs.values()) for (const e of l.entries) if (e.env && e.env.expiresAt! <= this.clock.now) e.env = null; // resta l'hash, sparisce la busta
     for (const m of this.s.checkpoints.values()) for (const [k, c] of m) if (c.expiresAt <= this.clock.now) m.delete(k);
     this.s.requests = this.s.requests.filter((r) => r.expiresAt > this.clock.now);
     // anche le buste nelle caselle scadono, e liberano la quota di chi le ha mandate (review V7-10)
     for (const [target, box] of this.s.mailboxes) {
-      const keep = box.filter((x) => x.env.expiresAt > this.clock.now);
-      for (const x of box) if (x.env.expiresAt <= this.clock.now) { const k = `${x.from}|${target}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
+      const keep = box.filter((x) => x.env.expiresAt! > this.clock.now);
+      for (const x of box) if (x.env.expiresAt! <= this.clock.now) { const k = `${x.from}|${target}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
       if (keep.length) this.s.mailboxes.set(target, keep); else this.s.mailboxes.delete(target);
     }
     const mm = LIMITS.manifestMonths * 30 * DAY;
@@ -280,8 +290,7 @@ export class VirtualRelay {
   post(session: Session, env: Envelope): Ok | Refusal {
     if (!this.sok(session, env.groupId)) return no('accesso negato');
     if (env.sender !== session.deviceId) return no('il mittente dichiarato non è il dispositivo autenticato');
-    const days = (env.expiresAt - this.clock.now) / DAY;
-    if (days < LIMITS.envelopeMinDays || days > LIMITS.envelopeMaxDays) return no('scadenza fuori dai limiti');
+    if (typeof env.ttl !== 'number' || !(env.ttl >= LIMITS.envelopeMinDays * DAY && env.ttl <= LIMITS.envelopeMaxDays * DAY)) return no('scadenza fuori dai limiti');
     if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
     const user = this.userOfDevice(session.deviceId)!;
     if (this.s.sent.filter((x) => x.device === session.deviceId && x.at > this.clock.now - HOUR).length >= LIMITS.envPerDeviceHour) return no('quota oraria del dispositivo');
@@ -289,7 +298,7 @@ export class VirtualRelay {
     const l = this.log(env.groupId);
     const h = envHash(env);
     if (l.entries.some((e) => e.hash === h)) return { ok: true }; // buste identiche: una volta sola
-    l.entries.push({ hash: h, env });
+    l.entries.push({ hash: h, env: { ...env, expiresAt: this.clock.now + env.ttl } });
     this.s.sent.push({ device: session.deviceId, user, at: this.clock.now });
     return { ok: true };
   }
@@ -311,9 +320,11 @@ export class VirtualRelay {
   newEpoch(g: string) { this.expire(); const l = this.log(g); this.s.logs.set(g, { epoch: `${this.id}/e${++this.epochN}`, entries: l.entries.filter((e) => e.env) }); }
 
   // ------------------------------------------------------------------ S5 checkpoint
-  putCheckpoint(session: Session, c: Checkpoint): Ok | Refusal {
-    if (!this.sok(session, c.groupId) || c.device !== session.deviceId) return no('accesso negato');
-    if (c.at > this.clock.now || c.expiresAt > this.clock.now + LIMITS.checkpointDays * DAY || c.expiresAt <= this.clock.now) return no('date del checkpoint fuori dai limiti');
+  putCheckpoint(session: Session, cin: CheckpointIn): Ok | Refusal {
+    if (!this.sok(session, cin.groupId) || cin.device !== session.deviceId) return no('accesso negato');
+    if (typeof cin.ttl !== 'number' || !(cin.ttl > 0 && cin.ttl <= LIMITS.checkpointDays * DAY)) return no('durata del checkpoint fuori dai limiti');
+    // la data del riepilogo è quella del relay: confrontarla con l'orologio di un altro telefono non avrebbe senso (RTC-06)
+    const c: Checkpoint = { ...cin, at: this.clock.now, expiresAt: this.clock.now + cin.ttl };
     if (canon(c.body).length > LIMITS.checkpointBytes) return no('checkpoint troppo grande');
     const m = this.s.checkpoints.get(c.groupId) ?? new Map<Hash, Checkpoint>();
     const old = m.get(c.device);
@@ -376,14 +387,14 @@ export class VirtualRelay {
     if (!me || !tu || !this.sany(session) || !this.coMembers(me, tu)) return no('casella scrivibile solo dai co-membri');
     this.expire();
     if (env.sender !== session.deviceId) return no('il mittente dichiarato non è il dispositivo autenticato');
-    if (env.expiresAt <= this.clock.now || env.expiresAt > this.clock.now + LIMITS.envelopeMaxDays * DAY) return no('scadenza fuori dai limiti');
+    if (typeof env.ttl !== 'number' || !(env.ttl > 0 && env.ttl <= LIMITS.envelopeMaxDays * DAY)) return no('scadenza fuori dai limiti');
     if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
     const bytes = canon(env.event).length;
     const k = `${me}|${target}`;
     if ((this.s.mailboxUsed.get(k) ?? 0) + bytes > LIMITS.mailboxBytes) return no('quota della casella esaurita');
     this.s.mailboxUsed.set(k, (this.s.mailboxUsed.get(k) ?? 0) + bytes);
     const box = this.s.mailboxes.get(target) ?? [];
-    if (!this.dropMailbox?.(env, target)) box.push({ env, from: me, bytes });
+    if (!this.dropMailbox?.(env, target)) box.push({ env: { ...env, expiresAt: this.clock.now + env.ttl }, from: me, bytes });
     this.s.mailboxes.set(target, box);
     const r = this.s.reservations.get(target);
     if (r && r.user === me) r.last = this.clock.now;
@@ -407,8 +418,10 @@ export class VirtualRelay {
    */
   requestEntry(inv: Invite, deviceId: Hash, chain: Ev[], proof: { nonce: string; sig: string }): Ok | Refusal {
     this.expire();
-    if (inv.expiresAt <= this.clock.now) return no('invito scaduto');
-    if (inv.expiresAt - this.clock.now > LIMITS.inviteMaxDays * DAY) return no('invito con scadenza troppo lunga');
+    // l'invito resta una data scritta dal telefono di chi invita (passa di mano in mano): qui si tollera un orologio un
+    // po' avanti o indietro, così un invito di 7 giorni non viene rifiutato per un millisecondo (red team RTC-06)
+    if (inv.expiresAt + LIMITS.clockSkew <= this.clock.now) return no('invito scaduto');
+    if (inv.expiresAt - this.clock.now > LIMITS.inviteMaxDays * DAY + LIMITS.clockSkew) return no('invito con scadenza troppo lunga');
     const id = this.ident();
     const d = id.devices.get(inv.signer);
     const l = this.s.lists.get(inv.groupId);

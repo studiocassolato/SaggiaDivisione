@@ -37,16 +37,16 @@ async function play(moves: Move[], users: number, thieves: boolean) {
 }
 
 test('partite oneste: nessuna regola d\'oro si rompe', async () => {
-  await fc.assert(fc.asyncProperty(story(60), fc.integer({ min: 3, max: 5 }), (m, u) => play(m, u, false)), { numRuns: runs, seed });
+  await fc.assert(fc.asyncProperty(story(60), fc.integer({ min: 3, max: 5 }), (m, u) => play(m, u, false)), { numRuns: runs, seed, endOnFailure: !!process.env.NO_SHRINK });
 }, 3_600_000);
 
 test('partite con ladri: nessuna regola d\'oro si rompe', async () => {
-  await fc.assert(fc.asyncProperty(story(60), fc.integer({ min: 3, max: 5 }), (m, u) => play(m, u, true)), { numRuns: runs, seed });
+  await fc.assert(fc.asyncProperty(story(60), fc.integer({ min: 3, max: 5 }), (m, u) => play(m, u, true)), { numRuns: runs, seed, endOnFailure: !!process.env.NO_SHRINK });
 }, 3_600_000);
 
 // Campagne di taglia diversa (review 0.6, V6-14): il gruppo più piccolo possibile e quello più grande ammesso.
 test('gruppi di due persone, con ladri: nessuna regola d\'oro si rompe', async () => {
-  await fc.assert(fc.asyncProperty(story(60), (m) => play(m, 2, true)), { numRuns: runs, seed });
+  await fc.assert(fc.asyncProperty(story(60), (m) => play(m, 2, true)), { numRuns: runs, seed, endOnFailure: !!process.env.NO_SHRINK });
 }, 3_600_000);
 
 test('gruppi da 20 persone (il tetto), partite lunghe, con ladri: nessuna regola d\'oro si rompe', async () => {

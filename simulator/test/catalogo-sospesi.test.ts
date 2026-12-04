@@ -100,7 +100,10 @@ describe('blocchi e conferme', () => {
     w.syncAll();
     const st = c1.state(g);
     const iv = st.intervals.find((i) => i.user === bruno.userId)!;
-    expect(iv.closures.sort()).toEqual([l1.id, l2.id, rm.id].sort());
+    // un Leave chiude solo un soggiorno ancora aperto, o uno chiuso da un anello che lo conosceva: qui la rimozione
+    // non conosceva i due Leave, quindi chiude solo lei (red team RTC-04)
+    expect(iv.closures.sort()).toEqual([rm.id]);
+    void l1; void l2;
     expect(iv.end).toBe(3); // l'intervallo lo chiude solo il registro
     expect(suspended(c1, g, e1.id)).toBe(''); // già vista: rilasciata dal testimone
   });

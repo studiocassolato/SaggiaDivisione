@@ -116,7 +116,7 @@ describe('T-05: un estraneo mette Anna nella lista di un PROPRIO gruppo sullo st
   test('S7: non scrive nella casella dei telefoni di Anna', () => {
     const t = rete();
     const { z1 } = zed(t);
-    const env = { groupId: t.g, sender: z1.deviceId, expiresAt: t.net.clock.now + 30 * DAY, wraps: [t.a1.deviceId], event: z1.addDeviceEvent, nonce: 'zz' };
+    const env = { groupId: t.g, sender: z1.deviceId, ttl: 30 * DAY, wraps: [t.a1.deviceId], event: z1.addDeviceEvent, nonce: 'zz' };
     expect(t.r1.postMailbox(sess(z1, t.r1), t.a1.deviceId, env).ok).toBe(false);
   });
 });

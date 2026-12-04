@@ -303,3 +303,14 @@ Le stesse 2000 partite nel cloud hanno trovato un secondo caso, questo sì un di
 - **Nove testi mancanti facevano rispedire messaggi a ogni giro.** Ora il riepilogo ne elenca fino a 64.
 
 Resta aperto, solo nel simulatore: il codice breve usa un hash veloce invece di uno lento. Tutti i test: 303, verdi.
+
+**Le due review esterne della sera (4 dicembre).** Arrivate dopo il giro di attacco, guardavano la versione di prima delle correzioni: 52 rilievi, di cui 4 già chiusi. Dei nuovi, corretti nel simulatore e nel testo:
+
+- **Bruno poteva ancora impedire ad Anna di rimuoverlo**, citando nel posto giusto un evento inesistente. Ora conta chi ha firmato: un buco creato da un membro ferma le decisioni di Anna, ma non la rimozione di quel membro; dopo la rimozione non conta più.
+- **Un ex membro si riprendeva dei soldi** con un'uscita "tardiva" che faceva perdere valore alle sue vecchie conferme. Ora un'uscita non tocca ciò che l'autore aveva già scritto.
+- **Un pagamento a un posto vuoto** poteva essere annullato da chiunque occupasse quel posto in futuro. Ora agisce solo il primo titolare dopo il pagamento.
+- **Un orologio avanti di un millesimo di secondo** faceva rifiutare buste e riepiloghi. Ora il telefono dice "valido per 90 giorni" e la data la mette il relay; per gli inviti c'è una tolleranza di 5 minuti.
+- **Chi veniva rimosso mentre era spento** a volte non se ne accorgeva; **dopo una perdita dati il relay dimenticava gli ex membri**. Corretti tutti e due.
+- I **controlli automatici delle partite** ora rifanno da sé chi ha firmato ogni annullamento e ogni conferma. Prova: con l'errore "conferma chiunque" reintrodotto apposta, le partite a caso se ne accorgono in meno di un secondo.
+
+Restano aperte soprattutto le regole da scrivere prima del formato dei byte e della crittografia vera (parole di recupero, chiavi, codici brevi). Tutti i test: 326, verdi.
