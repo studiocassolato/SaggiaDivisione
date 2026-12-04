@@ -66,9 +66,9 @@ export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState):
     // bloccava per sempre le attestazioni degli eventi successivi, che venivano rispediti a ogni giro)
     const replaced = new Set(evs.map((e) => e.h.prev).filter((p): p is Hash => !!p));
     body.heads[dev] = evs.filter((e) => !replaced.has(e.id)).map((e) => e.id).sort();
-    const m = missing.slice(0, 8).map((e) => e.id);
+    const m = missing.slice(0, 64).map((e) => e.id); // fino a 64: oltre, solo "da qui in poi" (attacco T-04)
     if (m.length) body.noErasable[dev] = m;
-    if (missing.length > 8) (body.noErasableFrom ??= {})[dev] = missing[8].h.seq!;
+    if (missing.length > 64) (body.noErasableFrom ??= {})[dev] = missing[64].h.seq!;
   }
   roots.sort();
   body.roots = roots.length <= 128 ? { ids: roots, count: roots.length, hash: H('ids', ...roots) } : { count: roots.length, hash: H('ids', ...roots) };
@@ -372,7 +372,10 @@ export class Phone {
         if (!dv || id.access(c.device) !== 'active' || !st.currentMembers.includes(dv.userId)) continue;
         // elenco degli eventi radice troppo lungo per stare nel riepilogo: se il suo conto è diverso dal mio, gli mando i miei (una volta)
         const longRoots = !c.body.roots.ids;
-        const key = (e: Ev) => (longRoots && !signerDevice(e) && e !== cg ? `${c.device}|radici|${e.id}` : `${c.device}|${c.counter}|${e.id}`);
+        // un evento che risulta scoperto solo per la soglia "oltre i testi mancanti" (noErasableFrom) si manda una volta
+        // sola a quel dispositivo, non a ogni suo riepilogo nuovo: altrimenti partirebbero buste per sempre (attacco T-04)
+        const beyond = (e: Ev) => { const d = signerDevice(e); const f = d ? c.body.noErasableFrom?.[d] : undefined; return f !== undefined && e.h.erasableHash !== undefined && (e.h.seq ?? 0) >= f; };
+        const key = (e: Ev) => (longRoots && !signerDevice(e) && e !== cg ? `${c.device}|radici|${e.id}` : beyond(e) ? `${c.device}|testo|${e.id}` : `${c.device}|${c.counter}|${e.id}`);
         const todo = mine.filter((e) => {
           if (covers(c.body, e, this.d.store, myRoots)) return false;
           // gli manca il testo e non l'ho nemmeno io: non c'è nulla da rispedire

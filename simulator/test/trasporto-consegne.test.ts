@@ -114,7 +114,7 @@ describe('T43 autore che non pubblica mai il testo di un suo messaggio (S5)', ()
 });
 
 describe('T51 valanga di eventi senza testo o firmati con le 24 parole: riepiloghi entro i limiti (S5)', () => {
-  test('messaggi senza testo: al massimo 8 dichiarati, la testa si ferma prima del nono, nessuna copertura falsa', () => {
+  test('messaggi senza testo: al massimo 64 dichiarati, dal sessantacinquesimo nessuna copertura, nessuna copertura falsa', () => {
     const t = rete();
     const msgs: Ev[] = [];
     for (let i = 0; i < 300; i++) { const e = t.b1.msg(t.g, 'm' + i, { auth: t.b1.state(t.g).path.at(-1)!, deps: [] }); t.b1.store.set(e.id, headerOnly(e)); msgs.push(e); }
@@ -123,9 +123,9 @@ describe('T51 valanga di eventi senza testo o firmati con le 24 parole: riepilog
     const st = t.c1.state(t.g);
     const body = checkpointBody(t.c1.store, t.g, st);
     expect(canon(body).length).toBeLessThanOrEqual(LIMITS.checkpointBytes);
-    expect(body.noErasable[t.b1.deviceId].length).toBe(8);
-    expect(covers(body, msgs[7], t.c1.store)).toBe(false); // ce l'ha, ma senza testo
-    expect(covers(body, msgs[8], t.c1.store)).toBe(false); // il nono: la testa dichiarata si ferma prima
+    expect(body.noErasable[t.b1.deviceId].length).toBe(64);
+    expect(covers(body, msgs[63], t.c1.store)).toBe(false); // ce l'ha, ma senza testo
+    expect(covers(body, msgs[64], t.c1.store)).toBe(false); // oltre la soglia
     expect(covers(body, msgs[299], t.c1.store)).toBe(false);
     t.pc1.publishCheckpoint(t.g);
     expect(t.r1.checkpoints(t.r1.session(t.a1.deviceId, (m) => t.a1.signRaw(m)), t.g).some((c) => c.device === t.c1.deviceId)).toBe(true);

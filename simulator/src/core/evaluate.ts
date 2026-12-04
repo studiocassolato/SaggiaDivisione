@@ -315,7 +315,10 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const dev = e.h.signer.deviceId;
     const d = ident.devices.get(dev);
     if (!d || !d.blocks.length) return false;
-    const taken = members.some((x) => x.h.type === 'AcceptControl' && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs?.[0] === e.id);
+    // solo una nota vera della radice del proprietario (firma che verifica, un solo bersaglio), e mai se la radice lo
+    // ha anche annullato: Annul prevale sempre (C2). Una copia con firma inventata non deve riaccendere la pausa (attacco K-03)
+    const rootNote = (x: Ev, type: string) => x.h.type === type && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs.length === 1 && x.h.refs[0] === e.id && rootAuthentic(x);
+    const taken = members.some((x) => rootNote(x, 'AcceptControl')) && !members.some((x) => rootNote(x, 'Annul'));
     if (taken) return false;
     let inside: boolean | null = null;
     for (const b of d.blocks) {
@@ -989,9 +992,13 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     // registrazione indica su quel posto, oppure se il posto allora era vuoto (lo riceve chi lo occupa dopo, §9.2).
     // Chi subentra su un posto non tocca i pagamenti di chi c'era prima.
     const ue = base.get(e.id)!.user;
-    const heldBy = (m: string) => Array.isArray(rp.seen) && rp.seen.some((x: unknown) => Array.isArray(x) && x[0] === m && (x[1] === ue || x[1] === null));
+    // Solo l'ANNULLAMENTO è legato alla persona: una conferma di chi subentra può solo far contare un pagamento a carico
+    // del proprio posto (dopo un Rebind il pagamento ricevuto da chi c'era prima resta confermabile, attacco K-02).
+    // Per annullare serve proprio la persona dell'impronta: se allora il posto era vuoto, solo l'altra parte può
+    // annullare (attacco K-01: chi subentrava dopo poteva annullare un pagamento già confermato).
+    const heldBy = (m: string) => Array.isArray(rp.seen) && rp.seen.some((x: unknown) => Array.isArray(x) && x[0] === m && x[1] === ue);
     if (e.h.type === 'PaymentConfirmed') {
-      if (seat === null || seat !== rp.to || !heldBy(rp.to)) continue;
+      if (seat === null || seat !== rp.to) continue;
       confirmedRegs.add(t);
       const q = e.h.payload?.sameAs;
       if (typeof q === 'string' && e.h.refs.includes(q) && regIds.has(q) && !absent(q) && q !== t && sameFields(R, byId.get(q)!)) {

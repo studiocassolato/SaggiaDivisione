@@ -292,3 +292,14 @@ Tutti i test: 292, verdi.
 **Prova lunga sul PC di Nicola (2000 partite sulla rete).** Alla partita 149 un controllo è fallito: "Dario ha 19 eventi su 20". Non era un difetto del protocollo ma del controllo finale. Bruno blocca il suo secondo telefono, che aveva scritto un messaggio mai arrivato a nessuno; il messaggio successivo dello stesso telefono, che gli altri hanno, resta "mancano dati" per sempre, e nessuno lo inoltra a Dario, entrato dopo. È il comportamento giusto: un evento che non si potrà mai valutare non serve a nessuno, e rispedirlo farebbe partire buste all'infinito. Ora il controllo lo sa, e la partita è diventata un test fisso.
 
 Le stesse 2000 partite nel cloud hanno trovato un secondo caso, questo sì un difetto (introdotto dalla correzione V7-07 di oggi): Anna lasciava il turno di risposta nella casella di Bruno perché un altro lo aveva chiesto, ma quell'altro poi non aveva più nulla da mandare, e la sua vecchia richiesta teneva ferma la casella per 10 minuti. Ora una richiesta conta solo se è recente (2 minuti). Anche questa partita è un test fisso.
+
+**Giro di attacco della sera (4 dicembre).** Due agent avversari hanno cercato di rompere le parti nuove (relay finto, telefono, correzioni del giorno). Hanno trovato 8 difetti, tutti corretti:
+
+- **Un estraneo poteva spiare Anna** creando un suo gruppo sullo stesso relay e mettendoci Anna senza chiederle niente: leggeva la sua catena d'identità e poteva disturbare la casella dei suoi telefoni. Ora conta solo chi è entrato davvero nel gruppo.
+- **Una sola chiamata bloccava per sempre la casella di un telefono**: una prenotazione con un numero enorme, poi silenzio. Ora una prenotazione ferma scade.
+- **Il ladro di un telefono poteva restare "accettato" nel registro** con un passaggio di controllo falso o annullato dal proprietario. Ora conta solo quello vero firmato dalla radice e non annullato.
+- **Chi subentra su un posto non poteva confermare i pagamenti ricevuti**: effetto collaterale della correzione di oggi. Ora conferma chi occupa il posto; annulla solo la persona scritta nell'impronta.
+- **Telefoni usa-e-getta** (aggiungi e blocca all'infinito) gonfiavano la catena d'identità e riempivano il relay. Ora il limite di 8 al mese conta anche quelli bloccati.
+- **Nove testi mancanti facevano rispedire messaggi a ogni giro.** Ora il riepilogo ne elenca fino a 64.
+
+Resta aperto, solo nel simulatore: il codice breve usa un hash veloce invece di uno lento. Tutti i test: 303, verdi.

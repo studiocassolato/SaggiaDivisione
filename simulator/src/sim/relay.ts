@@ -79,6 +79,8 @@ interface State {
   waitingChains: Map<string, number>; // userId in sala d'attesa -> scadenza della richiesta
   /** per gruppo, gli utenti che sono stati almeno una volta in una sua lista (S0: le loro catene restano utili al gruppo) */
   everListed: Map<string, Set<string>>;
+  /** per gruppo, gli utenti che si sono collegati con un dispositivo ammesso */
+  joined: Map<string, Set<string>>;
 }
 
 export class VirtualRelay {
@@ -95,7 +97,14 @@ export class VirtualRelay {
   /** una challenge nuova: casuale, monouso, legata a questo relay */
   challenge(): string { const n = `${this.id}/c${++this.nonceN}/${this.clock.now}`; this.issued.add(n); return n; }
   private spend(nonce: string): boolean { return this.issued.delete(nonce); }
-  private sok(s: Session, g: string) { return this.sessions.has(s) && this.admits(s.deviceId, g, s.proof); }
+  private sok(s: Session, g: string) {
+    const ok = this.sessions.has(s) && this.admits(s.deviceId, g, s.proof);
+    // chi è entrato davvero in un gruppo (si è collegato con un dispositivo ammesso): solo così due utenti sono
+    // "nello stesso gruppo" per caselle e catene d'identità. Una lista non basta: chiunque crea un gruppo e ci scrive
+    // dentro chi vuole (attacco T-05)
+    if (ok) { const u = this.userOfDevice(s.deviceId); if (u) { const j = this.s.joined.get(g) ?? new Set<string>(); j.add(u); this.s.joined.set(g, j); } }
+    return ok;
+  }
   private sknown(s: Session) { return this.sessions.has(s) && this.knownDevice(s.deviceId, s.proof); }
   private sany(s: Session) { return this.sessions.has(s) && [...this.s.lists.keys()].some((g) => this.admits(s.deviceId, g, s.proof)); }
   /** un relay può accettare identità e manifest di chiunque (elenco iniziale dell'app) oppure solo dei membri dei suoi gruppi */
@@ -103,7 +112,7 @@ export class VirtualRelay {
 
   private fresh(): State {
     return { identity: new Map(), idTimes: [], lists: new Map(), cards: new Map(), logs: new Map(), sent: [], checkpoints: new Map(), mailboxes: new Map(),
-      mailboxUsed: new Map(), reservations: new Map(), turns: new Map(), lapsed: new Set(), requests: [], manifests: new Map(), waitingChains: new Map(), everListed: new Map() };
+      mailboxUsed: new Map(), reservations: new Map(), turns: new Map(), lapsed: new Set(), requests: [], manifests: new Map(), waitingChains: new Map(), everListed: new Map(), joined: new Map() };
   }
   snapshot(): unknown { return structuredClone(this.s); }
   /** il relay torna a uno stato vecchio (ripristino da un backup, o malafede) */
@@ -140,11 +149,12 @@ export class VirtualRelay {
     const blocked = (dev?: Hash) => !!dev && (now.devices.get(dev)?.blocks.length ?? 0) > 0; // blocchi VERI, valutati come li valuta un client (audit A-4.1.4)
     if (e.h.type === 'AddDevice') {
       if (!evalIdentity([e]).devices.has(e.id)) return no('AddDevice non valido');
-      // il limite conta solo i dispositivi NON bloccati: l'AddDevice di un dispositivo già bloccato è innocuo e passa sempre.
-      // Così chi ridiposita una catena lunga (sala d'attesa, relay che ha perso tutto) non resta fuori: deposita prima i blocchi.
+      // il limite conta ogni AddDevice al momento del deposito, anche se poi il dispositivo viene bloccato (attacco T-02:
+      // coppie aggiungi-blocca all'infinito). Passa sempre solo l'AddDevice di un dispositivo GIÀ bloccato: così chi
+      // ridiposita una catena lunga (sala d'attesa, relay che ha perso tutto) non resta fuori, depositando prima i blocchi.
       const after = evalIdentity([...chain.values(), e]);
       if (!after.devices.get(e.id)!.blocks.length) {
-        if (this.s.idTimes.filter((t) => t.user === s.userId && t.kind === 'add' && t.at > since && !blocked(t.target)).length >= LIMITS.addDevicePer30d) return no('troppi AddDevice in 30 giorni');
+        if (this.s.idTimes.filter((t) => t.user === s.userId && t.kind === 'add' && t.at > since).length >= LIMITS.addDevicePer30d) return no('troppi AddDevice in 30 giorni');
         this.s.idTimes.push({ user: s.userId, kind: 'add', target: e.id, at: this.clock.now });
       }
     } else {
@@ -168,7 +178,7 @@ export class VirtualRelay {
     const me = this.userOfDevice(session.deviceId)!;
     const waiting = this.s.requests.some((r) => r.userId === user && this.s.lists.get(r.groupId)?.users.includes(me));
     // anche la catena di chi È STATO nella lista di un gruppo di cui chi legge fa parte ora
-    const exMate = [...this.s.lists.values()].some((l) => l.users.includes(me) && this.s.everListed.get(l.groupId)?.has(user));
+    const exMate = [...this.s.lists.values()].some((l) => l.users.includes(me) && !!this.s.joined.get(l.groupId)?.has(me) && !!this.s.joined.get(l.groupId)?.has(user)); // entrati davvero tutti e due (T-05)
     return me === user || this.open || this.coMembers(me, user) || waiting || exMate ? this.identityOf(user) : [];
   }
   /** ...e la radice del titolare, firmando una challenge */
@@ -319,13 +329,16 @@ export class VirtualRelay {
   }
 
   // ------------------------------------------------------------------ S7 caselle
-  private coMembers(a: string, b: string) { return [...this.s.lists.values()].some((l) => l.users.includes(a) && l.users.includes(b)); }
+  private coMembers(a: string, b: string) { return [...this.s.lists.values()].some((l) => l.users.includes(a) && l.users.includes(b) && !!this.s.joined.get(l.groupId)?.has(a) && !!this.s.joined.get(l.groupId)?.has(b)); }
   /** "Rispondo io": prenota la risposta alla richiesta (contatore del checkpoint) di un dispositivo. */
   reserve(session: Session, target: Hash, counter: number): Ok | (Refusal & { waitMs?: number }) {
     const me = this.userOfDevice(session.deviceId), tu = this.userOfDevice(target);
     if (!this.sany(session) || !me || !tu || !this.coMembers(me, tu)) return no('non siete nello stesso gruppo');
+    // una prenotazione scaduta (silenzio o turno finito) non difende più il suo contatore: altrimenti un contatore enorme
+    // terrebbe la casella prenotata per sempre (attacco T-01)
     const before = this.s.reservations.get(target);
-    if (before && counter < before.counter) return no('richiesta più vecchia di quella in corso');
+    const expired = !!before && (this.clock.now - before.last >= LIMITS.reservationIdle || this.clock.now - before.at >= LIMITS.reservationWait);
+    if (before && counter < before.counter && !expired) return no('richiesta più vecchia di quella in corso');
     const key = `${me}|${target}|${counter}`;
     const cur = this.s.reservations.get(target);
     // il turno vale per la CASELLA, non per il contatore: chi lo tiene non lo rinnova passando a un contatore nuovo, e
