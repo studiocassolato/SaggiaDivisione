@@ -44,6 +44,7 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `test/trasporto-recupero.test.ts` | Recupero con le 24 parole, storico per un telefono nuovo, recupero quando mancano informazioni, proprietario perso |
 | `test/trasporto-crash.test.ts` | Spegnimenti tra i tre passi della firma, database ripristinato, due firme insieme |
 | `test/trasporto-random.test.ts` | Partite a caso sulla rete con un relay che trattiene, torna indietro e perde tutto |
+| `test/review-interna.test.ts` | I rilievi della review interna del relay finto, uno per test |
 | `test/rete.ts` | Il gruppo standard messo in rete: tutti entrano con un invito, niente copie "magiche" tra telefoni |
 
 ## Le regole d'oro
