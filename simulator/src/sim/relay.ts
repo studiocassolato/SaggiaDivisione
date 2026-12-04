@@ -331,7 +331,9 @@ export class VirtualRelay {
     // il turno vale per la CASELLA, non per il contatore: chi lo tiene non lo rinnova passando a un contatore nuovo, e
     // dopo 10 minuti (o 60 secondi di silenzio), se un altro l'ha chiesto, tocca all'altro (review V7-07, red team R-14)
     const turn = this.s.turns.get(target);
-    const othersWaiting = !!turn && Object.entries(turn.wanted).some(([u, t]) => u !== me && this.clock.now - t < LIMITS.reservationWait);
+    // conta solo chi l'ha chiesto da poco (2 minuti): chi aspetta riprova a ogni collegamento; se smette, non tiene ferma la
+    // casella per gli altri (partita 96 delle 2000 sulla rete)
+    const othersWaiting = !!turn && Object.entries(turn.wanted).some(([u, t]) => u !== me && this.clock.now - t < 2 * LIMITS.reservationIdle);
     if (cur && cur.user !== me) {
       if (this.clock.now - cur.last >= LIMITS.reservationIdle) this.s.lapsed.add(`${cur.user}|${target}|${cur.counter}`); // chi tace perde il turno
       else if (this.clock.now - cur.at < LIMITS.reservationWait) {

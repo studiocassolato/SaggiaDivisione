@@ -186,3 +186,10 @@ test('rete a caso con membri che cambiano, due relay e un relay che trattiene, t
 test('partita fissa: evento di un telefono bloccato che resta in attesa per sempre (seed 20261204, path 148)', async () => {
   await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: 1, seed: 20261204, path: '148', endOnFailure: true });
 }, 120_000);
+
+// Partita 96 delle 2000 nel cloud (4 dicembre 2026): Anna aveva finito il suo turno di risposta nella casella di Bruno
+// perché un altro lo aveva chiesto; quell'altro poi non aveva più nulla da mandare, ma la sua richiesta teneva ferma la
+// casella per 10 minuti. Ora una richiesta conta solo se è recente (2 minuti).
+test('partita fissa: turno della casella chiesto e poi lasciato (seed 20261204, path 95)', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: 1, seed: 20261204, path: '95', endOnFailure: true });
+}, 120_000);
