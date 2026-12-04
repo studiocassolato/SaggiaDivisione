@@ -178,7 +178,7 @@ async function play(dueRelay: boolean, ops: { k: number; a: number; b: number }[
 
 test('rete a caso con membri che cambiano, due relay e un relay che trattiene, torna indietro e perde tutto: nessuna perdita, nessuna consegna dichiarata a vuoto, nessuna busta per chi non doveva', async () => {
   await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: runs, seed, path: process.env.FUZZ_PATH, endOnFailure: !!process.env.NO_SHRINK });
-}, 3_600_000);
+}, Math.max(3_600_000, runs * 10_000)); // 2000 partite: circa un'ora nel cloud, quindi niente tetto fisso a un'ora
 
 // Partita 149 della prova lunga di Nicola (2000 partite, 4 dicembre 2026): Bruno blocca il secondo telefono, che aveva
 // un messaggio mai arrivato a nessuno; il messaggio dopo, che tutti gli altri hanno, resta "mancano dati" per sempre e
