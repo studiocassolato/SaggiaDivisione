@@ -1,6 +1,6 @@
 # Simulatore del protocollo
 
-Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.6. Niente rete vera, niente grafica: tutto gira in memoria.
+Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.7. Niente rete vera, niente grafica: tutto gira in memoria.
 
 Cosa ha trovato, e cosa è cambiato nel protocollo di conseguenza: [docs/SIMULATORE_RISULTATI.md](../docs/SIMULATORE_RISULTATI.md).
 
@@ -11,8 +11,8 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso oneste + 300 con ladri (circa 20 secondi)
-npm run fuzz      # 20.000 partite a caso per tipo (circa 10 minuti)
+npm test          # scenari fissi + 300 partite a caso per tipo (circa 40 secondi)
+npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
 npm run typecheck
 ```
 
@@ -25,11 +25,15 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `src/core/` | **Le regole**, scritte come programma. `evaluate.ts` prende un mucchio di eventi firmati e calcola da zero lo stato del gruppo: dispositivi, registro del proprietario, membri, voci in sospeso, spese, pagamenti, chat, saldi. Non sa nulla di rete, schermo o database. È il "calcolo di riferimento" del §17: lento e ingenuo apposta |
 | `src/sim/world.ts` | Il gruppo finto: utenti con le 24 parole, telefoni che firmano, e la "rete", che è solo copiare eventi da un telefono all'altro, anche in parte o in disordine |
 | `src/sim/story.ts` | Le partite a caso: spese, modifiche, pagamenti, messaggi, uscite, mosse del proprietario, furti, mosse del ladro (voci nascoste, vecchi riferimenti, catene biforcate, anelli nel registro), blocchi con e senza frontiera |
-| `src/sim/invariants.ts` | Le regole d'oro controllate alla fine di ogni partita |
+| `src/core/copies.ts` | Come si uniscono due copie dello stesso evento (una col testo e una senza, una con la firma buona e una no) |
+| `src/sim/invariants.ts` | Le regole d'oro controllate alla fine di ogni partita, compreso il ricalcolo indipendente dei conti |
 | `test/catalogo-*.test.ts` | Gli scenari del catalogo §17.1 come test fissi |
 | `test/trovati.test.ts` | Il difetto R1 del registro: lo scenario, con lo spareggio che lo causava e con la regola in vigore |
 | `test/attacco-regola.test.ts` | Giro di attacco sulla regola nuova del registro ("chi sapeva viene dopo") |
 | `test/attacco-conseguenze.test.ts` | Giro di attacco sulle conseguenze: soldi e membri dopo il blocco di un telefono rubato |
+| `test/review-06.test.ts` | I controesempi delle due review esterne della 0.6, uno per rilievo |
+| `test/conti.test.ts` | Prova del nove del controllo dei conti: si truccano apposta i saldi e il controllo deve accorgersene |
+| `test/malformati.test.ts` | Eventi storti (campi sbagliati, schemi sconosciuti, copie alterate) firmati da membri, estranei e telefoni senza poteri |
 | `test/da-fare.test.ts` | Gli scenari del catalogo non ancora coperti |
 
 ## Le regole d'oro
@@ -37,7 +41,7 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 Dopo ogni partita:
 
 1. **Convergenza.** Lo stesso mucchio di eventi, mescolato in ordini diversi, dà lo stesso identico stato.
-2. **I conti tornano.** La somma dei saldi è zero in ogni valuta, anche sulla vista parziale di ogni singolo telefono.
+2. **I conti tornano.** La somma dei saldi è zero in ogni valuta, e un secondo calcolo, indipendente, rifà ogni saldo posto per posto e deve dare lo stesso numero. Vale anche sulla vista parziale di ogni singolo telefono.
 3. **Niente sparisce.** Ogni evento ha uno stato; a rete calma nessun evento onesto resta "in attesa".
 4. **Identità.** I dispositivi validi sono esattamente quelli aggiunti con le 24 parole.
 5. **Chi cita non paga.** Bloccare un telefono non cambia lo stato di base delle voci degli altri utenti.
@@ -52,5 +56,5 @@ Le regole d'oro non controllano che i soldi vadano alla persona giusta: quello l
 
 - **La crittografia è finta.** Firme e hash sono sostituiti da una versione semplificata e ripetibile (`src/core/crypto.ts`). Il simulatore prova le regole, non la matematica: libsodium si innesta in quel file.
 - **Il formato dei dati è provvisorio.** JSON ordinato al posto del CBOR; la specifica dei byte è un lavoro a parte.
-- **Il trasporto non c'è.** Relay, buste cifrate, checkpoint, stati di consegna, liste d'accesso, inviti, manifest, crash del telefono: 21 scenari su 64 restano da fare (`test/da-fare.test.ts`).
+- **Il trasporto non c'è.** Relay, buste cifrate, checkpoint, stati di consegna, liste d'accesso, inviti, manifest, crash del telefono: 21 scenari su 64 restano da fare (`test/da-fare.test.ts`). Con loro manca il recupero "quando mancano informazioni": frontiera sconosciuta, relay che trattiene eventi, fonti in disaccordo.
 - **Niente elenco esaustivo delle storie piccole** (§17): c'è una storia di 7 eventi provata in tutti i 5040 ordini di arrivo, non tutte le storie possibili.

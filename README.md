@@ -2,7 +2,7 @@
 
 SaggiaDivisione è un progetto per **dividere le spese con gli amici senza un server centrale**: ogni telefono tiene la propria copia dei conti, funziona anche senza rete, e le copie si allineano tra loro quando si ricollegano. Sì, serve anche per lo spritz.
 
-> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.6: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali. La parte sulla consegna dei messaggi non è ancora provata, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
+> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.7: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali. La parte sulla consegna dei messaggi non è ancora provata, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
 
 ## L'idea in tre righe
 
@@ -30,7 +30,7 @@ Le tre guide sono scritte senza gergo e si leggono in quest'ordine. Non serve co
 ```
 docs/
   PROTOCOL_OVERVIEW.md      sintesi del protocollo
-  PROTOCOL.md               specifica completa (bozza 0.6): è il documento che fa fede
+  PROTOCOL.md               specifica completa (bozza 0.7): è il documento che fa fede
   REGOLE_CONSOLIDATE.md     le stesse regole in forma compatta, in inglese
   GUIDA_AUTENTICAZIONE.md   guida semplice: identità, dispositivi, 24 parole
   GUIDA_CHATBOARD.md        guida semplice: messaggi, consegna, cancellazione
@@ -48,6 +48,9 @@ reviews/
   2026-12-04-protocol-v0.4-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
   2026-12-04-protocol-v0.4-red-team-review.md  seconda review della bozza 0.4 (red team)
   2026-12-04-protocol-v0.4-red-team-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
+  2026-12-04-protocol-v0.6-review.md            prima review della bozza 0.6 e del simulatore
+  2026-12-04-protocol-v0.6-review-grok-build.md  seconda review della bozza 0.6 e del simulatore
+  2026-12-04-protocol-v0.6-review-decisioni.md  cosa è stato deciso su ogni punto delle due, e perché
 ```
 
 - **[PROTOCOL.md](docs/PROTOCOL.md)** è la fonte delle regole. Se un altro documento dice una cosa diversa, ha ragione questo.

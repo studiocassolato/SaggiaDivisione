@@ -1,8 +1,8 @@
 # Senza server centrale o con un database centrale? Pro e contro
 
-*4 dicembre 2026 · riferito alla bozza 0.6 del protocollo · scritto senza gergo*
+*4 dicembre 2026 · riferito alla bozza 0.7 del protocollo · scritto senza gergo*
 
-Questo documento confronta due modi di costruire un'app per dividere le spese.
+Questo documento confronta due modi di costruire un'app per dividere le spese, e più sotto una terza strada che sta in mezzo.
 
 - **Il modo classico: un database centrale.** Un'azienda (o tu stesso) tiene un server con dentro gli account, i gruppi e tutte le spese. I telefoni sono "finestre" su quel server. È come funzionano Splitwise, Tricount e quasi tutte le app.
 - **Il modo di SaggiaDivisione.** Ogni telefono tiene la copia completa dei conti. Un piccolo server di recapito, il *relay*, passa da un telefono all'altro buste chiuse che non può aprire. La tua identità è una frase di 24 parole scritta su carta.
@@ -18,9 +18,9 @@ Non c'è un vincitore assoluto. In breve: **la nostra soluzione protegge meglio 
 | **Furto dei dati in massa** | Un solo colpo al server espone tutti gli utenti | Non esiste un posto solo con i dati di tutti. Bisogna rubare un telefono alla volta | Noi |
 | **Qualcuno altera i conti di nascosto** | Chi controlla il server può farlo, e devi fidarti che non lo faccia | Ogni riga è firmata da chi l'ha scritta: né il relay né un altro membro possono cambiarla o inventarne una a tuo nome | Noi |
 | **Telefono rubato** | Cambi la password da un altro dispositivo e il ladro è fuori in un minuto | Serve il foglio con le 24 parole per bloccarlo. Finché non lo fai il ladro legge ciò che arriva e può scrivere a tuo nome; dopo il blocco ciò che ha scritto perde effetto, ma qualche voce va ricontrollata a mano | Database centrale |
-| **Password dimenticata, telefono perso** | "Ho dimenticato la password": un'email e rientri | Le 24 parole ti ridanno tutto. Se perdi telefoni **e** parole, nessuno può ridarti l'accesso: il proprietario del gruppo deve ricollegare il tuo posto a un'identità nuova | Database centrale |
+| **Password dimenticata, telefono perso** | "Ho dimenticato la password": un'email e rientri | Le 24 parole ti ridanno l'identità. I gruppi li ritrovi se almeno un relay ha ancora il tuo elenco cifrato; lo storico torna se almeno un altro membro, o un tuo backup, lo ha ancora. Se perdi telefoni **e** parole, nessuno può ridarti l'accesso: il proprietario del gruppo deve ricollegare il tuo posto a un'identità nuova | Database centrale |
 | **Di chi sono i dati** | Stanno sul server di qualcun altro, alle sue condizioni | Stanno sui telefoni dei membri. Nessuno può toglierteli o cambiarti le regole | Noi |
-| **Se il servizio chiude o cambia prezzo** | Perdi l'accesso, o paghi | Il gruppo continua. Il relay si può cambiare o ospitare in proprio (è un container Docker) | Noi |
+| **Se il servizio chiude o cambia prezzo** | Perdi l'accesso, o paghi | Il gruppo continua sui telefoni. Il relay si può cambiare o ospitare in proprio (è un container Docker), ma finché non ce n'è uno nuovo i telefoni non si parlano | Noi |
 | **Senza rete** | Di solito non funziona, o funziona a metà | Funziona tutto: scrivi, correggi, vedi i saldi. Si allinea quando torna la rete | Noi |
 | **Due persone correggono la stessa spesa insieme** | Il server decide chi arriva prima; raro e semplice | Può succedere davvero (erano offline): la spesa va "in conflitto" e una persona sceglie | Database centrale |
 | **Saldi uguali per tutti, subito** | Sì, c'è una sola copia | Uguali solo quando i telefoni si sono parlati. Nel frattempo ognuno vede ciò che ha ricevuto | Database centrale |
@@ -29,7 +29,7 @@ Non c'è un vincitore assoluto. In breve: **la nostra soluzione protegge meglio 
 | **Nuovo telefono** | Scarichi l'app, fai login | Servono le 24 parole (o un telefono fidato su cui digitarle) | Database centrale |
 | **Aiuto quando qualcosa va storto** | Un'assistenza può guardare e sistemare | Nessuno può "guardare dentro": l'app deve spiegarsi da sola | Database centrale |
 | **Fatica per costruirla** | Tecnica nota, tempi brevi | Molto più difficile: le regole vanno provate una a una. È il motivo del simulatore | Database centrale |
-| **Costo per farla girare** | Server, database, backup, sicurezza: cresce con gli utenti | Un relay piccolo che non calcola nulla; chiunque può ospitarne uno | Noi |
+| **Costo per farla girare** | Server, database, backup, sicurezza: cresce con gli utenti | Un relay piccolo che non calcola nulla; chiunque può ospitarne uno. Ci aspettiamo che costi meno, ma **non l'abbiamo ancora misurato**: ogni voce viaggia in più copie cifrate, una per dispositivo | Probabilmente noi, da misurare |
 
 ## Privacy
 
@@ -61,7 +61,7 @@ Non c'è un vincitore assoluto. In breve: **la nostra soluzione protegge meglio 
 
 ## Accesso ai dati
 
-**Pro.** Hai sempre tutto con te: storico completo, saldi, chi ha cambiato cosa. Non dipendi da un servizio acceso, da un abbonamento o da una connessione. Puoi fare un file di backup che solo le tue 24 parole riaprono.
+**Pro.** Hai con te tutto ciò che il tuo telefono ha ricevuto: storico, saldi, chi ha cambiato cosa. Non dipendi da un servizio acceso, da un abbonamento o da una connessione. Puoi fare un file di backup che solo le tue 24 parole riaprono.
 
 **Contro.**
 - **Entrare è più scomodo.** Niente "accedi con email": servono le 24 parole per ogni dispositivo nuovo.
@@ -82,6 +82,22 @@ Non c'è un vincitore assoluto. In breve: **la nostra soluzione protegge meglio 
 - **Ogni tanto serve una decisione a mano.** Due correzioni fatte insieme danno una spesa "in conflitto"; una spesa arrivata dopo un'uscita o un furto resta "in sospeso" finché qualcuno non la conferma. Un server centrale non ha questi stati: decide lui. La nostra scelta è che i soldi non cambino mai in silenzio, e il prezzo è qualche tocco in più.
 - **Più stati da capire.** "Salvata qui", "replicata", "in sospeso", "in conflitto", "i posti sono cambiati": sono onesti, ma sono più di "fatto / non fatto".
 - **Limiti della prima versione.** Gruppi fino a 20 persone, 4 dispositivi a testa, un solo proprietario, nessun vice.
+
+## La terza strada: server centrale, ma con i dati cifrati sui telefoni
+
+Tra i due estremi ne esiste un terzo, e va detto: un **server centrale che però non può leggere nulla**. I telefoni tengono la copia dei conti e funzionano senza rete; il server conserva e smista dati cifrati che solo i membri aprono. Privacy e uso offline, quindi, **non sono un'esclusiva nostra**.
+
+| Tema | Database classico | Server centrale con dati cifrati | SaggiaDivisione |
+|---|---|---|---|
+| Il gestore può leggere le spese | Sì | No | No |
+| Funziona senza rete | Di rado | Sì | Sì |
+| Ogni riga è firmata dal suo autore | Si può fare | Si può fare | Sì |
+| Chi decide chi è nel gruppo e in che ordine valgono le cose | Il server | Di solito ancora il server | I telefoni, con regole uguali per tutti |
+| Si può cambiare chi fa da server senza perdere nulla | No | A volte | Sì |
+| Dipendenza da chi fornisce il servizio | Alta | Media | Bassa |
+| Fatica per costruirla | Bassa | Medio-alta | Molto alta |
+
+Quello che distingue davvero SaggiaDivisione non è la cifratura e non è l'offline. È questo: **chi fornisce il server non ha alcuna autorità sui conti.** Non decide chi è membro, non decide quale versione vale, non può essere l'unico a tenere i dati. Si può sostituire come si cambia fornitore di corrente. È un vantaggio vero, ma è anche la ragione di quasi tutta la complessità di questo progetto: se per te basta che il gestore non legga, la terza strada costa molto meno.
 
 ## Per chi ha senso, e per chi no
 

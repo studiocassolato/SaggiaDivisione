@@ -93,9 +93,11 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
       if (!info) continue;
       const on = d.user.devices.find((x) => x !== d && !s.stolen.has(x));
       const withF = m.b % 2 === 0 && info.frontier !== null;
-      d.user.block(d, withF ? { [g]: info.frontier! } : {}, on);
+      // una volta su cinque: "di questo telefono non accetto nulla" (frontiera = atto di nascita del gruppo)
+      const nothing = !withF && m.b % 5 === 1 && on !== undefined && on.state(g).exists;
+      d.user.block(d, withF ? { [g]: info.frontier! } : nothing ? { [g]: on!.state(g).path[0] } : {}, on);
       if (withF) info.blockedWithFrontier = true;
-      note(withF ? 'bloccato con frontiera' : 'bloccato senza frontiera');
+      note(withF ? 'bloccato con frontiera' : nothing ? 'bloccato rifiutando tutto' : 'bloccato senza frontiera');
       continue;
     }
 
@@ -150,13 +152,25 @@ export function runStory(moves: Move[], cfg: StoryConfig): Story {
         const waiting = [...ident.devices.values()].some((x) => x.userId === owner.userId && x.blocks.length > 0 && !x.blocks.some((b) => b.h.payload?.frontiers?.[g] !== undefined)
           && [...d.store.values()].some((e) => e.h.groupId === g && e.h.signer.kind === 'device' && e.h.signer.deviceId === x.deviceId));
         if (waiting) break;
-        const sub = m.b % 4;
+        const sub = m.b % 6;
         const target = pick(seats.filter((x) => x !== 'm0'), m.c);
         if (sub === 0) d.addMember(g, 'mN' + ++seatN);
         else if (sub === 1 && target) d.removeMember(g, target);
         else if (sub === 2 && target) d.rebind(g, target, pick(spare, m.d)!);
+        else if (sub === 4) d.setRelays(g, m.c % 2 ? ['relay-1', 'relay-2'] : ['relay-1']);
+        else if (sub === 5) d.setAllowed(g, ['Novita@' + (1 + (m.c % 2))]);
         else if (target) d.addMember(g, target, pick([...users.slice(1), ...spare], m.d));
         note('registro');
+        break;
+      }
+      case 17: { // il proprietario, con le 24 parole, giudica una decisione firmata da un suo telefono rubato:
+        // annulla quelle del ladro, riconosce quelle scritte prima del furto
+        if (d.user !== owner) break;
+        const cands = [...d.store.values()].filter((e) => e.h.groupId === g && e.h.family === 'registry' && e.h.signer.kind === 'device'
+          && devices.some((x) => s.stolen.has(x) && x.deviceId === (e.h.signer as any).deviceId)).sort((a, b) => (a.id < b.id ? -1 : 1));
+        const t = pick(cands, m.b);
+        if (!t) break;
+        if (s.thiefEvents.has(t.id)) { owner.annul(d, g, t.id); note('Annul'); } else { owner.acceptControl(d, g, t.id); note('AcceptControl'); }
         break;
       }
       case 16: if (d.user !== owner && m.b % 4 === 0) { d.leave(g); note('Leave'); } break;

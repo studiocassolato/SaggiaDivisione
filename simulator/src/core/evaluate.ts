@@ -3,9 +3,11 @@
 // Stesso insieme di eventi => stesso stato, qualunque sia l'ordine di arrivo.
 import { eventIdOf, groupIdOf, userIdOf, verify } from './crypto.js';
 import { H, canon } from './hash.js';
-import type { Ev, Hash } from './types.js';
+import { cleanCopy, mergeCopies } from './copies.js';
+import type { Ev, Hash, Header } from './types.js';
 
 export const MAX_AMOUNT = 10n ** 12n;
+export const MAX_MEMBERS = 20; // posti con un titolare (C10)
 export const CURRENCIES: Record<string, number> = { EUR: 2, USD: 2, JPY: 0, KWD: 3 };
 export const KNOWN_HEADER_VERSIONS = [1];
 export const REGISTRY_LINK_TYPES = ['CreateGroup', 'AddMember', 'RemoveMember', 'SetRelays', 'SetAllowedTypes', 'Rebind'];
@@ -46,6 +48,20 @@ export interface Identity {
   access(deviceId: Hash): 'active' | 'excess' | 'blocked' | 'unknown';
 }
 
+/** Forma dell'intestazione (E2): un evento firmato ma con campi mancanti o del tipo sbagliato si scarta subito. */
+const isStr = (x: unknown): x is string => typeof x === 'string';
+const isPosInt = (x: unknown) => Number.isInteger(x) && (x as number) >= 1;
+export function wellFormed(h: Header): boolean {
+  if (h === null || typeof h !== 'object') return false;
+  const s = h.signer as any;
+  if (s === null || typeof s !== 'object') return false;
+  if (s.kind === 'device' ? !isStr(s.deviceId) : s.kind === 'root' ? !isStr(s.userId) || !isStr(s.rootPub) : true) return false;
+  return isPosInt(h.v) && isPosInt(h.schemaVersion) && isStr(h.family) && isStr(h.type) && (h.groupId === null || isStr(h.groupId))
+    && (h.auth === null || isStr(h.auth)) && Array.isArray(h.deps) && h.deps.every(isStr) && Array.isArray(h.refs) && h.refs.every(isStr)
+    && (h.prev === undefined || h.prev === null || isStr(h.prev)) && (h.domain === undefined || isStr(h.domain))
+    && (h.erasableHash === undefined || isStr(h.erasableHash));
+}
+
 function rootAuthentic(e: Ev): boolean {
   const s = e.h.signer;
   return s.kind === 'root' && userIdOf(s.rootPub) === s.userId && e.id === eventIdOf(e.h) && verify(s.rootPub, e.id, e.sig);
@@ -53,9 +69,10 @@ function rootAuthentic(e: Ev): boolean {
 
 export function evalIdentity(all: Iterable<Ev>): Identity {
   const devices = new Map<Hash, DeviceInfo>();
-  const blocks: Ev[] = [];
+  const blocks = new Map<Hash, Ev>();
   for (const e of all) {
-    if (e.h.family !== 'identity') continue;
+    if (!wellFormed(e.h) || e.h.family !== 'identity') continue;
+    if (e.h.schemaVersion !== 1) continue; // schema sconosciuto: opaco, non aggiunge e non blocca nulla (E9)
     if (!rootAuthentic(e)) continue;
     const s = e.h.signer as { kind: 'root'; userId: string };
     if (e.h.groupId !== s.userId) continue;
@@ -66,10 +83,10 @@ export function evalIdentity(all: Iterable<Ev>): Identity {
       if (typeof p.signPub !== 'string' || !verify(p.signPub, H('enroll', p.signPub), p.pop)) continue;
       devices.set(e.id, { deviceId: e.id, userId: s.userId, signPub: p.signPub, slot: p.slot, role: p.role, blocks: [] });
     } else if (e.h.type === 'BlockDevice') {
-      blocks.push(e);
+      blocks.set(e.id, e);
     } // tipi d'identità sconosciuti: opachi, non bloccano nulla (E9)
   }
-  for (const b of blocks) {
+  for (const b of blocks.values()) {
     const d = devices.get(b.h.refs[0]);
     if (d && d.userId === (b.h.signer as any).userId) d.blocks.push(b);
   }
@@ -171,6 +188,8 @@ export interface GroupState {
   payments: LogicalPaymentView[];
   possibleDuplicates: [Hash, Hash][];
   forkedDevices: Hash[]; // E4
+  /** versioni che non si riescono ad attribuire a nessun oggetto: non spariscono, sono elencate col motivo */
+  orphans: { id: Hash; kind: string; why: string }[];
   toUpdate: string[]; // 'group' | 'chat' | 'expenses'
   knownGaps: string[];
   heads: Hash[]; // teste del grafo valutato (per deps, E6)
@@ -187,9 +206,20 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const knownMember = new Set(opts.knownMemberTypes ?? KNOWN_MEMBER_TYPES.map((t) => t + '@1'));
   const knownRegistry = new Set(opts.knownRegistryTypes ?? [...REGISTRY_LINK_TYPES, ...REGISTRY_NOTE_TYPES].map((t) => t + '@1'));
   const knownVersions = new Set(opts.knownHeaderVersions ?? KNOWN_HEADER_VERSIONS);
+  const input = [...all];
+  const ident = evalIdentity(input);
+  // più copie dello stesso evento: si tiene la più completa tra quelle autentiche, in qualunque ordine arrivino
+  const copySigOk = (e: Ev): boolean | undefined => {
+    const s = e.h.signer;
+    if (s.kind === 'root') return userIdOf(s.rootPub) === s.userId && verify(s.rootPub, e.id, e.sig);
+    const d = ident.devices.get(s.deviceId);
+    return d ? verify(d.signPub, e.id, e.sig) : undefined;
+  };
   const byId = new Map<Hash, Ev>();
-  for (const e of all) byId.set(e.id, e);
-  const ident = evalIdentity(byId.values());
+  for (const e of input) {
+    const old = byId.get(e.id);
+    byId.set(e.id, old === undefined ? cleanCopy(e) : mergeCopies(old, e, copySigOk) ?? old);
+  }
   const views = new Map<Hash, EventView>();
   const toUpdate = new Set<string>();
   const knownGaps = new Set<string>();
@@ -217,7 +247,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const empty = (): GroupState => ({
     groupId, exists: false, events: views, path: [], nullLinks: [], registryForks: [], seats: new Map(), relays: [], allowed: [],
     intervals: [], currentMembers: [], balances: {}, expenses: [], messages: [], registrations: [], payments: [],
-    possibleDuplicates: [], forkedDevices: [], toUpdate: [], knownGaps: [], heads: [],
+    possibleDuplicates: [], forkedDevices: [], orphans: [], toUpdate: [], knownGaps: members.length ? ['gruppo non ancora noto'] : [], heads: [],
     past: () => new Set(), seatOfUserAt: () => null, holdersAt: (_a, ids) => ids.map((m) => [m, null]),
     canonical() { return canon({ exists: false, ev: [...views.values()].sort((a, b) => (a.id < b.id ? -1 : 1)) }); },
   });
@@ -225,14 +255,13 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   // --- livello 0: autenticità e forma (E2, E6, E8, C0)
   const sigOk = (e: Ev): boolean | 'unknown-device' => {
     if (e.id !== eventIdOf(e.h)) return false;
-    if (e.erasable !== undefined && e.h.erasableHash !== H('erasable', e.erasable)) return false;
     if (e.h.signer.kind === 'root') return rootAuthentic(e);
     const d = ident.devices.get(e.h.signer.deviceId);
     if (!d) return 'unknown-device';
     return verify(d.signPub, e.id, e.sig);
   };
   const cgOk = (() => {
-    if (!cg) return false;
+    if (!cg || !wellFormed(cg.h)) return false;
     const s = sigOk(cg);
     if (s !== true) return false;
     const h = cg.h;
@@ -260,7 +289,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       selfState.set(e.id, status);
       if (status !== 'evaluated') views.set(e.id, { id: e.id, status, why });
     };
+    if (!wellFormed(h)) { set('discarded', 'intestazione malformata (E2)'); continue; }
     if (!knownVersions.has(h.v)) { laterVersion.push(e); set('pending', 'versione intestazione sconosciuta'); continue; }
+    if (h.family !== 'registry' && h.family !== 'members') { set('discarded', 'famiglia sconosciuta (E2)'); continue; }
     const s = sigOk(e);
     if (s === 'unknown-device') { set('pending', 'AddDevice non posseduto'); continue; }
     if (!s) { set('discarded', 'firma o hash errati'); continue; }
@@ -325,14 +356,27 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   }
   const inV = new Set(V.map((e) => e.id));
   const pastMemo = new Map<Hash, Set<Hash>>();
-  const past = (id: Hash): Set<Hash> => {
-    let s = pastMemo.get(id);
-    if (s) return s;
-    s = new Set<Hash>();
-    pastMemo.set(id, s);
-    const e = byId.get(id);
-    if (e) for (const c of cites(e)) { s.add(c); for (const x of past(c)) s.add(x); }
-    return s;
+  // senza ricorsione, come `complete`: prima i citati, poi chi li cita
+  const past = (start: Hash): Set<Hash> => {
+    const done = pastMemo.get(start);
+    if (done) return done;
+    const open = new Set<Hash>();
+    const stack: Hash[] = [start];
+    while (stack.length) {
+      const id = stack[stack.length - 1];
+      if (pastMemo.has(id)) { stack.pop(); continue; }
+      const cs = byId.has(id) ? cites(byId.get(id)!) : [];
+      if (!open.has(id)) {
+        open.add(id);
+        let wait = false;
+        for (const c of cs) if (!pastMemo.has(c) && !open.has(c)) { stack.push(c); wait = true; }
+        if (wait) continue;
+      }
+      const s = new Set<Hash>();
+      for (const c of cs) { s.add(c); const pc = pastMemo.get(c); if (pc) for (const x of pc) s.add(x); }
+      pastMemo.set(id, s); stack.pop();
+    }
+    return pastMemo.get(start)!;
   };
   const inPast = (x: Hash, of: Hash) => past(of).has(x);
   const cited = new Set<Hash>();
@@ -455,6 +499,18 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     return 0;
   };
 
+  /** C7 per un evento: il punto del registro che indica (auth), se è sul registro efficace; altrimenti
+   *  l'ultimo anello del registro efficace che L'EVENTO conosceva (nel passato causale dell'evento stesso,
+   *  non solo in quello del suo auth). */
+  const anchorOf = (e: Ev): number => {
+    if (experiments.c3 !== 'knowledge') return anchor(e.h.auth);
+    const direct = e.h.auth ? pathIdx.get(e.h.auth) : undefined;
+    if (direct !== undefined) return direct;
+    let best = 0;
+    for (const x of past(e.id)) { const i = pathIdx.get(x); if (i !== undefined && i > best) best = i; }
+    return best;
+  };
+
   // stato accumulato lungo il registro efficace
   type CState = { seats: Map<string, Seat>; relays: string[] };
   const states: CState[] = [];
@@ -465,6 +521,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     let seats = new Map<string, Seat>();
     let relays: string[] = [];
     const holderSeat = (u: string) => [...seats.values()].find((s) => s.holder === u);
+    const held = () => [...seats.values()].filter((s) => s.holder !== null).length;
     const open = (user: string, seat: string, i: number) => intervals.push({ user, seat, start: i, end: null, closures: [] });
     const close = (user: string, i: number, by: Hash) => {
       const iv = intervals.find((x) => x.user === user && x.end === null);
@@ -483,7 +540,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       } else if (l.h.type === 'AddMember' && typeof p.memberId === 'string') {
         const seat = seats.get(p.memberId);
         const u: string | null = typeof p.userId === 'string' ? p.userId : null;
-        if (u !== null && holderSeat(u)) eff = false;
+        if (u !== null && (holderSeat(u) || held() >= MAX_MEMBERS)) eff = false;
         else if (!seat) { seats.set(p.memberId, { memberId: p.memberId, holder: u, createdWithoutUser: u === null, firstAssign: u === null ? null : l.id }); eff = true; if (u) open(u, p.memberId, i); }
         else if (seat.holder === null && u !== null) { seat.holder = u; seat.firstAssign ??= l.id; eff = true; open(u, p.memberId, i); }
       } else if (l.h.type === 'RemoveMember' && typeof p.memberId === 'string') {
@@ -492,7 +549,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
         if (seat && seat.holder !== null && seat.holder !== owner && p.expect === seat.holder) { close(seat.holder, i, l.id); seat.holder = null; eff = true; }
       } else if (l.h.type === 'Rebind' && typeof p.memberId === 'string' && typeof p.userId === 'string') {
         const seat = seats.get(p.memberId);
-        if (seat && seat.holder !== owner && !holderSeat(p.userId) && 'expect' in p && p.expect === seat.holder) {
+        if (seat && seat.holder !== owner && !holderSeat(p.userId) && 'expect' in p && p.expect === seat.holder && (seat.holder !== null || held() < MAX_MEMBERS)) {
           if (seat.holder !== null) close(seat.holder, i, l.id);
           seat.holder = p.userId; seat.firstAssign ??= l.id; eff = true; open(p.userId, p.memberId, i);
         }
@@ -535,7 +592,10 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   for (const e of memberEvents) {
     if (e.h.type !== 'Leave' || e.h.domain !== 'service') continue;
     const u = userOf(e)!;
-    const iv = e.h.signer.kind === 'device' && u !== owner && !blockedOut(e) ? intervalAt(u, anchor(e.h.auth)) : undefined;
+    // un Leave con uno schema che questo client non conosce non ha effetto; se il proprietario l'ha ammesso, il client è da aggiornare (E9)
+    const known = knownMember.has(tk(e));
+    if (!known && allowed.has(tk(e))) toUpdate.add('group');
+    const iv = known && e.h.signer.kind === 'device' && u !== owner && !blockedOut(e) ? intervalAt(u, anchorOf(e)) : undefined;
     if (iv) { iv.closures.push(e.id); leaveEffective.add(e.id); }
     views.set(e.id, { id: e.id, status: 'evaluated', user: u, leaveEffective: !!iv });
   }
@@ -549,6 +609,8 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const base = new Map<Hash, { ok: boolean; why?: string; opaque: boolean; user: string }>();
   const raw = new Map<Hash, Set<Reason>>();
   const ivOf = new Map<Hash, Interval | undefined>();
+  /** i tipi di servizio sono sempre ammessi solo nello schema 1; gli altri schemi li ammette il proprietario */
+  const isBaseService = (e: Ev) => SERVICE_TYPES.includes(e.h.type) && e.h.schemaVersion === 1;
   for (const e of K) {
     const u = userOf(e)!;
     const opaque = !knownMember.has(tk(e));
@@ -556,7 +618,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const isAccept = e.h.type === 'Accept' && e.h.domain === 'service';
     if (e.h.signer.kind === 'root' && !isAccept) why = 'la radice non firma contenuti (§8.1)';
     else if (e.h.domain !== 'service' && !allowed.has(tk(e))) why = 'tipo non ammesso (K1)';
-    else if (e.h.domain === 'service' && !SERVICE_TYPES.includes(e.h.type) && !allowed.has(tk(e))) why = 'tipo non ammesso (K1)';
+    else if (e.h.domain === 'service' && !isBaseService(e) && !allowed.has(tk(e))) why = 'tipo non ammesso (K1)';
     else if (u !== owner) {
       let found = false;
       for (const x of past(e.id)) {
@@ -569,7 +631,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const r = new Set<Reason>();
     if (!why && e.h.signer.kind === 'device') {
       if (blockedOut(e)) r.add('a');
-      const idx = anchor(e.h.auth);
+      const idx = anchorOf(e);
       const iv = intervalAt(u, idx);
       ivOf.set(e.id, iv);
       if (iv) { if (iv.closures.some((c) => !inPast(e.id, c))) r.add('b'); }
@@ -597,11 +659,15 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const accepts = K.filter((e) => e.h.type === 'Accept' && e.h.domain === 'service' && base.get(e.id)!.ok && !base.get(e.id)!.opaque && e.h.refs.length === 1);
   const acceptTargets = (a: Ev): Ev[] => {
     const t = byId.get(a.h.refs[0]);
-    if (!t || !raw.has(t.id)) return [];
-    if (a.h.payload?.mode !== 'upTo') return [t];
+    if (!t || !inV.has(t.id) || t === cg) return [];
+    const upTo = a.h.payload?.mode === 'upTo' && t.h.signer.kind === 'device' && userOf(a) === userOf(t);
+    if (!upTo) return raw.has(t.id) ? [t] : [];
+    // "fino a qui" vale solo tra dispositivi dello stesso utente (motivo a); un altro utente rilascia una voce alla volta
+    // Si risale tutta la catena del dispositivo: decisioni del registro e Leave che stanno in mezzo non sono
+    // "voci in sospeso" ma non interrompono la risalita.
     const out: Ev[] = [];
     let cur: Ev | undefined = t;
-    while (cur && raw.has(cur.id)) { out.push(cur); cur = cur.h.prev ? byId.get(cur.h.prev) : undefined; }
+    while (cur && cur !== cg && inV.has(cur.id)) { if (raw.has(cur.id)) out.push(cur); cur = cur.h.prev ? byId.get(cur.h.prev) : undefined; }
     return out;
   };
   for (let changed = true; changed; ) {
@@ -623,12 +689,12 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const b = base.get(e.id)!;
     const r = [...raw.get(e.id)!].sort() as Reason[];
     views.set(e.id, { id: e.id, status: 'evaluated', user: b.user, baseValid: b.ok, invalidWhy: b.why, opaque: b.opaque, rawReasons: r, activeReasons: r.filter((x) => !released.get(e.id)!.has(x)) });
-    if (b.ok && b.opaque && !inQ(e.id) && (e.h.domain === 'service' ? !SERVICE_TYPES.includes(e.h.type) : true)) toUpdate.add(e.h.domain === 'chat' || e.h.domain === 'expenses' ? e.h.domain : 'group');
+    if (b.ok && b.opaque && !inQ(e.id) && (e.h.domain === 'service' ? !isBaseService(e) : true)) toUpdate.add(e.h.domain === 'chat' || e.h.domain === 'expenses' ? e.h.domain : 'group');
   }
   const usable = (e: Ev) => { const b = base.get(e.id); return !!b && b.ok && !b.opaque && !inQ(e.id); };
   const hadBC = (e: Ev) => raw.get(e.id)!.has('b') || raw.get(e.id)!.has('c');
   /** posto con cui l'autore può esercitare un ruolo (K3): nessuno se ha avuto b o c */
-  const roleSeat = (e: Ev): string | null => (hadBC(e) || e.h.signer.kind !== 'device' ? null : seatOfUserAt(base.get(e.id)!.user, e.h.auth!));
+  const roleSeat = (e: Ev): string | null => (hadBC(e) || e.h.signer.kind !== 'device' ? null : intervalAt(base.get(e.id)!.user, anchorOf(e))?.seat ?? null);
   const seatExists = (m: unknown) => typeof m === 'string' && finalState.seats.has(m);
   /** chi occupa i posti indicati nel punto del registro a cui si aggancia `authId` */
   const holdersAt = (authId: Hash | null, ids: string[]): [string, string | null][] => {
@@ -638,10 +704,11 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   /** 0.6, "impronta dei posti": la voce vale solo se i posti che nomina esistono, nel punto del registro
    *  a cui si aggancia, e sono occupati proprio da chi l'autore dichiara di aver visto (payload.seen). */
   const seatsCheck = (e: Ev, ids: string[]): string | undefined => {
-    const cs = states[anchor(e.h.auth)];
+    const cs = states[anchorOf(e)];
     if (ids.some((m) => !cs.seats.has(m))) return 'non applicabile: posto inesistente';
     const seen = e.h.payload?.seen;
-    if (!Array.isArray(seen) || canon(seen) !== canon(holdersAt(e.h.auth, ids))) return 'non applicabile: i posti sono cambiati';
+    const now = [...new Set(ids)].sort().map((m) => [m, cs.seats.get(m)?.holder ?? null]);
+    if (!Array.isArray(seen) || canon(seen) !== canon(now)) return 'non applicabile: i posti sono cambiati';
     return undefined;
   };
 
@@ -662,12 +729,13 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     if (typeof x !== 'string' || !/^(0|[1-9][0-9]*)$/.test(x)) return null;
     return BigInt(x);
   };
+  const isCurrency = (c: unknown): c is string => typeof c === 'string' && Object.hasOwn(CURRENCIES, c);
   const expenseSchema = (e: Ev): string | undefined => {
     if (e.h.type === 'ExpenseDeleted') return undefined;
     const p = e.h.payload ?? {};
     const total = parseAmount(p.total);
     if (total === null || total <= 0n || total > MAX_AMOUNT) return 'importo non valido';
-    if (!(p.currency in CURRENCIES)) return 'valuta sconosciuta';
+    if (!isCurrency(p.currency)) return 'valuta sconosciuta';
     if (!Array.isArray(p.shares) || p.shares.length > 64) return 'quote non valide';
     let sum = 0n;
     const seen = new Set<string>();
@@ -680,6 +748,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     if (typeof p.payer !== 'string') return 'quote non valide';
     return seatsCheck(e, [p.payer, ...p.shares.map((s: any) => s.member)]);
   };
+  const orphans: { id: Hash; kind: string; why: string }[] = [];
   type Obj = { root: Hash; versions: Ev[]; excl: Map<Hash, string | undefined> };
   const buildObjects = (types: string[], domain: string, schema: (e: Ev) => string | undefined, authorOnly: boolean) => {
     const evs = K.filter((e) => e.h.domain === domain && types.includes(e.h.type));
@@ -707,10 +776,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       return res;
     };
     const objs = new Map<Hash, Obj>();
-    const orphans: Ev[] = [];
     for (const e of evs) {
       const r = calc(e);
-      if (r.root === null) { orphans.push(e); continue; }
+      if (r.root === null) { orphans.push({ id: e.id, kind: domain, why: r.excl ?? 'nessuna madre valida' }); continue; }
       if (!objs.has(r.root)) objs.set(r.root, { root: r.root, versions: [], excl: new Map() });
       const o = objs.get(r.root)!;
       o.versions.push(e); o.excl.set(e.id, r.excl);
@@ -724,13 +792,19 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     for (const v of live) for (const r of v.h.refs) replaced.add(r);
     const headsV = live.filter((v) => !replaced.has(v.id)).map((v) => v.id).sort();
     const ancMemo = new Map<Hash, Set<Hash>>();
-    const anc = (id: Hash): Set<Hash> => {
-      let s = ancMemo.get(id);
-      if (s) return s;
-      s = new Set([id]);
-      for (const r of byId.get(id)!.h.refs) if (liveIds.has(r)) for (const x of anc(r)) s.add(x);
-      ancMemo.set(id, s);
-      return s;
+    const anc = (start: Hash): Set<Hash> => { // senza ricorsione: una spesa con migliaia di versioni non esaurisce la pila
+      const stack: Hash[] = [start];
+      while (stack.length) {
+        const id = stack[stack.length - 1];
+        if (ancMemo.has(id)) { stack.pop(); continue; }
+        const ms = byId.get(id)!.h.refs.filter((r) => liveIds.has(r));
+        const todo = ms.filter((r) => !ancMemo.has(r));
+        if (todo.length) { stack.push(...todo); continue; }
+        const s = new Set([id]);
+        for (const r of ms) for (const x of ancMemo.get(r)!) s.add(x);
+        ancMemo.set(id, s); stack.pop();
+      }
+      return ancMemo.get(start)!;
     };
     let cur = headsV;
     while (cur.length > 1) {
@@ -779,14 +853,17 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     const amt = parseAmount(p.amount);
     let ex: string | undefined;
     if (!b.ok) ex = 'non valida: ' + b.why;
+    else if (b.opaque) ex = 'opaca';
     else if (inQ(r.id)) ex = 'in sospeso';
-    else if (amt === null || amt <= 0n || amt > MAX_AMOUNT || !(p.currency in CURRENCIES) || typeof p.from !== 'string' || typeof p.to !== 'string') ex = 'schema';
+    else if (amt === null || amt <= 0n || amt > MAX_AMOUNT || !isCurrency(p.currency) || typeof p.from !== 'string' || typeof p.to !== 'string') ex = 'schema';
     else if (p.from === p.to) ex = 'da e a coincidono';
     else if (r.h.refs.length) ex = 'una registrazione non ha bersagli';
     else ex = seatsCheck(r, [p.from, p.to]);
     regExcl.set(r.id, ex);
   }
-  const sameFields = (a: Ev, b: Ev) => ['from', 'to', 'amount', 'currency'].every((k) => a.h.payload?.[k] === b.h.payload?.[k]);
+  // "stesso pagamento": stessi dati E stessa impronta dei posti (le stesse persone ai due capi). Così dopo un cambio di
+  // titolare nessuno può fondere un pagamento ricevuto da lui con uno ricevuto da chi occupava il posto prima.
+  const sameFields = (a: Ev, b: Ev) => ['from', 'to', 'amount', 'currency'].every((k) => a.h.payload?.[k] === b.h.payload?.[k]) && canon(a.h.payload?.seen) === canon(b.h.payload?.seen);
   /** regola dei posti mai assegnati (M3): l'atto vale se F non esiste o se l'atto sta nel passato di F */
   const neverHeldRule = (seatId: string, act: Ev): boolean => {
     const s = finalState.seats.get(seatId);
@@ -796,13 +873,16 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
   const parent = new Map<Hash, Hash>();
   const find = (x: Hash): Hash => { let r = x; while (parent.get(r) !== r) r = parent.get(r)!; return r; };
   for (const r of regs) parent.set(r.id, r.id);
+  /** una registrazione che non è mai stata valida (non applicabile, malformata, opaca...) è come se non ci fosse:
+   *  non si conferma, non si annulla e non collega altre registrazioni. "In sospeso" è diverso: può ancora rientrare. */
+  const absent = (id: Hash) => { const x = regExcl.get(id); return x !== undefined && x !== 'in sospeso'; };
   const confirmedRegs = new Set<Hash>();
   const voided = new Set<Hash>();
   for (const e of K) {
     if (e.h.domain !== 'expenses' || !usable(e)) continue;
     if (e.h.type !== 'PaymentConfirmed' && e.h.type !== 'PaymentVoided') continue;
     const t = e.h.refs[0];
-    if (!t || !regIds.has(t)) continue;
+    if (!t || !regIds.has(t) || absent(t)) continue;
     const R = byId.get(t)!;
     const rp = R.h.payload ?? {};
     if (!seatExists(rp.from) || !seatExists(rp.to)) continue;
@@ -811,7 +891,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
       if (seat === null || seat !== rp.to) continue;
       confirmedRegs.add(t);
       const q = e.h.payload?.sameAs;
-      if (typeof q === 'string' && e.h.refs.includes(q) && regIds.has(q) && q !== t && sameFields(R, byId.get(q)!)) {
+      if (typeof q === 'string' && e.h.refs.includes(q) && regIds.has(q) && !absent(q) && q !== t && sameFields(R, byId.get(q)!)) {
         const a = find(t), b = find(q);
         if (a !== b) parent.set(a < b ? b : a, a < b ? a : b);
       }
@@ -843,9 +923,10 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     if (la.some((x) => lb.some((y) => !inPast(x, y) && !inPast(y, x)))) possibleDuplicates.push([A.id, B.id]);
   }
 
-  const balOut: Record<string, Record<string, string>> = {};
+  // oggetti senza prototipo: un posto può chiamarsi "__proto__" o "constructor" senza fare danni
+  const balOut: Record<string, Record<string, string>> = Object.create(null);
   for (const [c, m] of [...balances].sort()) {
-    balOut[c] = {};
+    balOut[c] = Object.create(null);
     for (const [k, v] of [...m].sort()) balOut[c][k] = v.toString();
   }
   const st: GroupState = {
@@ -853,7 +934,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     seats: finalState.seats, relays: finalState.relays, allowed: [...allowed].sort(), intervals, currentMembers,
     balances: balOut, expenses: expenses.sort((a, b) => (a.id < b.id ? -1 : 1)), messages: messages.sort((a, b) => (a.id < b.id ? -1 : 1)),
     registrations: registrations.sort((a, b) => (a.id < b.id ? -1 : 1)), payments, possibleDuplicates,
-    forkedDevices: [...forked].sort(), toUpdate: [...toUpdate].sort(), knownGaps: [...knownGaps].sort(), heads,
+    forkedDevices: [...forked].sort(), orphans: orphans.sort((a, b) => (a.id < b.id ? -1 : 1)), toUpdate: [...toUpdate].sort(), knownGaps: [...knownGaps].sort(), heads,
     past, seatOfUserAt, holdersAt,
     canonical() {
       return canon({
@@ -861,6 +942,7 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
         path: st.path, nul: st.nullLinks, seats: [...st.seats.values()].sort((a, b) => (a.memberId < b.memberId ? -1 : 1)),
         relays: st.relays, allowed: st.allowed, iv: st.intervals, cur: st.currentMembers, bal: st.balances, exp: st.expenses,
         msg: st.messages, reg: st.registrations, pay: st.payments, dup: st.possibleDuplicates, fork: st.forkedDevices, upd: st.toUpdate,
+        orph: st.orphans, gaps: st.knownGaps, heads: st.heads, forks: st.registryForks,
       });
     },
   };

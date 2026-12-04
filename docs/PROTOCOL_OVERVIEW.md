@@ -1,6 +1,6 @@
 # SaggiaDivisione — Il protocollo in breve
 
-*Overview tecnica · bozza 0.6 · 4 dicembre 2026*
+*Overview tecnica · bozza 0.7 · 4 dicembre 2026*
 
 ## Un sistema distribuito, senza un server centrale obbligatorio
 
@@ -61,7 +61,7 @@ Quando un dispositivo viene bloccato o una persona esce dal gruppo, resta sempre
 
 Il contenuto viaggia in una **busta**: l'evento è cifrato con una chiave usata una sola volta, e una copia di quella chiave è sigillata per ciascun dispositivo attivo del gruppo. Non ci sono chiavi di gruppo da gestire.
 
-Il relay conserva le buste fino a una scadenza (di norma 90 giorni). Ogni dispositivo pubblica un riepilogo di ciò che possiede. Con i riepiloghi l'app mostra tre cose di ogni voce: **salvata qui**, **replicata** (ce l'ha per intero il dispositivo di un'altra persona), e un **conteggio** di quanti dispositivi l'hanno ricevuta, quanti sono in attesa e quanti sono inattivi. Nessuna vuol dire "letta". Chi resta offline oltre la scadenza riceve ciò che manca dagli altri membri, non dal relay.
+Il relay conserva le buste fino a una scadenza (di norma 90 giorni). Ogni dispositivo pubblica un riepilogo di ciò che possiede. Con i riepiloghi l'app mostra tre cose di ogni voce: **salvata qui**, **replicata** (il dispositivo di un'altra persona dichiara di averla per intero), e un **conteggio** di quanti dispositivi l'hanno ricevuta, quanti sono in attesa e quanti sono inattivi. Nessuna vuol dire "letta". Chi resta offline oltre la scadenza riceve ciò che manca dagli altri membri, non dal relay.
 
 Un dispositivo nuovo lascia sul relay una richiesta di storico, che resta lì finché un altro dispositivo del gruppo si collega e risponde. Non può mai essere certo che lo storico sia completo: l'app dice se ci sono lacune note e con quante fonti ha potuto confrontarsi, anche quando sono zero.
 
