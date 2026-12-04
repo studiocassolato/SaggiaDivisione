@@ -1,7 +1,7 @@
 // Il TELEFONO visto dal lato della rete: cosa fa un client onesto con il relay (§10, §12, §13).
 // Usa le regole del nucleo (evaluate) per sapere chi è membro; il relay non decide mai nulla.
-import { eventIdOf, groupIdOf } from '../core/crypto.js';
-import { evalIdentity, type GroupState } from '../core/evaluate.js';
+import { eventIdOf, groupIdOf, verify } from '../core/crypto.js';
+import { evalIdentity, shaped, type GroupState } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash } from '../core/types.js';
 import { DAY, LIMITS, VirtualRelay, Clock, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
@@ -36,6 +36,14 @@ export function findCreateGroup(store: Map<Hash, Ev>, g: string): Ev | undefined
   return undefined;
 }
 
+/**
+ * Le persone di cui serve la catena d'identità per valutare il gruppo: il proprietario e CHIUNQUE abbia occupato un posto,
+ * anche se ora è uscito. Chi entra dopo una rimozione deve poter verificare gli eventi vecchi di chi è uscito.
+ */
+export function identityUsers(st: GroupState): string[] {
+  return [...new Set<string>([st.owner!, ...st.intervals.map((i) => i.user), ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)])].sort();
+}
+
 /** Il riepilogo (checkpoint, S5) di ciò che una replica possiede e ha valutato per un gruppo. Dimensione sempre limitata. */
 export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState): CheckpointBody {
   const cg = findCreateGroup(store, g);
@@ -53,22 +61,18 @@ export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState):
   for (const [dev, evs] of byDev) {
     evs.sort((a, b) => (a.h.seq! - b.h.seq!) || (a.id < b.id ? -1 : 1));
     const missing = evs.filter((e) => e.h.erasableHash !== undefined && e.erasable === undefined);
-    let kept = evs;
-    if (missing.length > 8) {
-      // più di 8 senza testo: mi fermo a prima del nono, senza allungare l'elenco
-      const ninth = missing[8];
-      kept = evs.filter((e) => e.h.seq! < ninth.h.seq!);
-    }
-    const keptIds = new Set(kept.map((e) => e.id));
-    const replaced = new Set(kept.map((e) => e.h.prev).filter((p): p is Hash => !!p));
-    body.heads[dev] = kept.filter((e) => !replaced.has(e.id)).map((e) => e.id).sort();
-    const m = missing.slice(0, 8).filter((e) => keptIds.has(e.id)).map((e) => e.id);
+    // la testa è sempre quella vera; dei testi mancanti se ne elencano 8, e dal nono in poi si dice solo "da qui in
+    // avanti, ciò che dichiara un testo potrebbe non averlo" (review V7-09, red team R-17: fermare la testa
+    // bloccava per sempre le attestazioni degli eventi successivi, che venivano rispediti a ogni giro)
+    const replaced = new Set(evs.map((e) => e.h.prev).filter((p): p is Hash => !!p));
+    body.heads[dev] = evs.filter((e) => !replaced.has(e.id)).map((e) => e.id).sort();
+    const m = missing.slice(0, 8).map((e) => e.id);
     if (m.length) body.noErasable[dev] = m;
+    if (missing.length > 8) (body.noErasableFrom ??= {})[dev] = missing[8].h.seq!;
   }
   roots.sort();
   body.roots = roots.length <= 128 ? { ids: roots, count: roots.length, hash: H('ids', ...roots) } : { count: roots.length, hash: H('ids', ...roots) };
-  const users = new Set<string>([st.owner!, ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)]);
-  for (const u of [...users].sort()) {
+  for (const u of identityUsers(st)) {
     const ids = [...store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort();
     body.identity[u] = { count: ids.length, hash: H('ids', ...ids) };
   }
@@ -79,6 +83,29 @@ export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState):
     body.heads[worst[0]] = [];
   }
   return body;
+}
+
+/** eventi in ordine causale: ognuno dopo tutti quelli che cita (tra quelli dati); a parità, per eventId */
+export function causalOrder(evs: Ev[]): Ev[] {
+  const ids = new Set(evs.map((e) => e.id));
+  const cites = (e: Ev) => [e.h.prev, e.h.auth, ...e.h.deps, ...e.h.refs].filter((c): c is Hash => typeof c === 'string' && ids.has(c) && c !== e.id);
+  const need = new Map<Hash, number>(), users = new Map<Hash, Ev[]>();
+  for (const e of evs) {
+    const cs = [...new Set(cites(e))];
+    need.set(e.id, cs.length);
+    for (const c of cs) { if (!users.has(c)) users.set(c, []); users.get(c)!.push(e); }
+  }
+  const ready = evs.filter((e) => need.get(e.id) === 0).sort((a, b) => (a.id < b.id ? 1 : -1));
+  const out: Ev[] = [];
+  while (ready.length) {
+    const e = ready.pop()!;
+    out.push(e);
+    const add: Ev[] = [];
+    for (const u of users.get(e.id) ?? []) { const n = need.get(u.id)! - 1; need.set(u.id, n); if (n === 0) add.push(u); }
+    if (add.length) { ready.push(...add); ready.sort((a, b) => (a.id < b.id ? 1 : -1)); }
+  }
+  if (out.length < evs.length) { const seen = new Set(out.map((e) => e.id)); out.push(...evs.filter((e) => !seen.has(e.id))); }
+  return out;
 }
 
 /** riepilogo degli eventi firmati da radici che una replica possiede e ha valutato */
@@ -96,6 +123,8 @@ export function covers(body: CheckpointBody, e: Ev, store: Map<Hash, Ev>, myRoot
   const dev = signerDevice(e);
   if (!dev) return body.roots.ids ? body.roots.ids.includes(e.id) : !!myRoots && myRoots.count === body.roots.count && myRoots.hash === body.roots.hash;
   if (body.noErasable[dev]?.includes(e.id)) return false;
+  const from = body.noErasableFrom?.[dev];
+  if (from !== undefined && e.h.erasableHash !== undefined && (e.h.seq ?? 0) >= from) return false;
   for (const h of body.heads[dev] ?? []) {
     let cur: Ev | undefined = store.get(h);
     while (cur) { if (cur.id === e.id) return true; cur = cur.h.prev ? store.get(cur.h.prev) : undefined; }
@@ -109,6 +138,7 @@ export type HistoryStatus = 'non verificabile, nessuna fonte' | 'con lacune note
 export class Phone {
   cursors = new Map<string, { epoch: string; offset: number; hash: Hash }>();
   closed = new Set<Hash>(); // outbox chiusa: l'evento è "replicato"
+  private membersSeen = new Map<string, string>();
   posted = new Map<string, number>(); // relay|evento -> scadenza della busta
   mailboxed = new Set<string>();
   cps = new Map<string, Map<Hash, Checkpoint>>();
@@ -171,18 +201,19 @@ export class Phone {
       const s = this.sess(r);
       const users = new Set<string>([this.user.userId, ...(r.readList(s, g)?.users ?? [])]);
       const st = this.st(g);
-      if (st.exists) for (const x of st.seats.values()) if (x.holder) users.add(x.holder);
+      if (st.exists) for (const u of identityUsers(st)) users.add(u);
       for (const u of users) {
         // i blocchi per primi: il relay limita gli AddDevice dei soli dispositivi non bloccati
         const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
         const theirs = r.readIdentity(s, u);
         const have = new Set(theirs.map((e) => e.id));
-        for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e);
+        for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e, false, mine);
         for (const e of theirs) this.incoming(e);
       }
     }
   }
   private incoming(e: Ev) {
+    if (!shaped(e)) return; // non è nemmeno un evento
     // seconda difesa di I9: un evento autentico firmato con la MIA chiave che il mio database non ha = database tornato indietro
     if (signerDevice(e) === this.me && e.h.groupId && !this.d.store.has(e.id) && e.id === eventIdOf(e.h) && this.d.signRaw(e.id) === e.sig) {
       this.noSign.add(e.h.groupId);
@@ -249,6 +280,17 @@ export class Phone {
     }
     this.syncIdentity(g); // ora conosco meglio i membri
     for (const e of this.outbox(g)) if (this.delivery(g, e.id).replicated) this.closed.add(e.id);
+    // se cambiano i membri (per esempio esce l'unico che attestava un mio evento), riapro l'outbox di ciò che non
+    // risulta più replicato, così lo ripubblico prima che la busta scada (review C7-03)
+    const who = this.st(g).currentMembers.join(',');
+    if (this.membersSeen.get(g) !== who) {
+      this.membersSeen.set(g, who);
+      const cg = findCreateGroup(this.d.store, g);
+      for (const id of [...this.closed]) {
+        const e = this.d.store.get(id);
+        if (e && (e.h.groupId === g || e === cg) && !this.delivery(g, id).replicated) this.closed.delete(id);
+      }
+    }
   }
 
   private validCps(g: string): Checkpoint[] { return [...(this.cps.get(g)?.values() ?? [])].filter((c) => c.expiresAt > this.net.clock.now); }
@@ -314,11 +356,12 @@ export class Phone {
     let sent = 0;
     const cg = findCreateGroup(this.d.store, g)!;
     const mine = [cg, ...[...this.d.store.values()].filter((e) => e.h.groupId === g && st.events.get(e.id)?.status === 'evaluated')];
-    const rank = (e: Ev) => (e === cg ? 0 : e.h.family === 'registry' ? 1 : 2);
-    mine.sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1));
+    // in ordine causale (prima ciò che viene citato): se la quota della casella fa arrivare lo storico a rate, ogni
+    // rata si può valutare subito, e il riepilogo successivo chiede la rata dopo (review V7-10)
+    mine.splice(0, mine.length, ...causalOrder(mine));
     const myRoots = rootSummary(this.d.store, g, st);
     const mineId: Record<string, Ev[]> = {};
-    for (const u of new Set<string>([st.owner!, ...[...st.seats.values()].map((x) => x.holder).filter((x): x is string => !!x)]))
+    for (const u of identityUsers(st))
       mineId[u] = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => (a.id < b.id ? -1 : 1));
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
@@ -452,11 +495,11 @@ export class Phone {
     const active = new Set(this.recipients(g));
     return o.checkpoints(this.sess(o), g).filter((c) => active.has(c.device)).map((c) => ({ device: c.device, moved: onNew.has(c.device) })).sort((a, b) => (a.device < b.device ? -1 : 1));
   }
-  /** Chi ha già il gruppo usa i relay di un invito solo per farsi trovare e ricevere eventi; l'invito deve venire da un dispositivo attivo di un membro attuale secondo il MIO registro. */
+  /** Chi ha già il gruppo usa i relay di un invito solo per farsi trovare e ricevere eventi; l'invito deve essere firmato da un dispositivo attivo di un membro attuale secondo il MIO registro, e non scaduto. */
   followInvite(inv: Invite): boolean {
     const st = this.st(inv.groupId), id = this.ident();
     const dv = id.devices.get(inv.signer);
-    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now) return false;
+    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
     return true;
   }
@@ -469,7 +512,7 @@ export class Phone {
       const l = r.readList(this.sess(r), g);
       if (!l) {
         // il relay ha perso tutto (o è nuovo): il telefono del proprietario rimette scheda e lista
-        if (iAmOwnerMain && !st.knownGaps.length) { this.alert(`il relay ${r.id} non ha più la lista d'accesso: ripubblicata`); this.publishList(g); }
+        if (iAmOwnerMain && !st.registryGaps.length) { this.alert(`il relay ${r.id} non ha più la lista d'accesso: ripubblicata`); this.publishList(g); }
         continue;
       }
       const k = r.id + '|' + g;
@@ -486,7 +529,7 @@ export class Phone {
       const want = this.wantedUsers(st);
       if (canon(want) !== canon([...l.users].sort())) wrong = true;
       // il client del proprietario rimette la lista giusta appena si collega, ma non toglie mai utenti da solo
-      if (wrong && iAmOwnerMain && !st.knownGaps.length) {
+      if (wrong && iAmOwnerMain && !st.registryGaps.length) {
         const res = this.publishList(g);
         if (!res.ok && res.why !== 'serve conferma') this.alert('non riesco a ripubblicare la lista: serve la radice (24 parole)');
       }
@@ -501,8 +544,9 @@ export class Phone {
     i.sig = this.d.signRaw(inviteMsg(i));
     return i;
   }
-  /** Codice breve ricavato da uno userId. Il nuovo arrivato legge il proprio sul suo schermo; il proprietario ricava da sé quello della richiesta e li confronta a voce. */
-  static codeOf(userId: string) { return H('code', userId).slice(0, 6); }
+  /** codice breve da confrontare a voce: 40 bit (10 cifre esadecimali). Con 24 bit chi vede la richiesta della vittima
+   *  potrebbe fabbricarsi in pochi secondi un'identità con lo stesso codice (red team R-18.3) */
+  static codeOf(userId: string) { return H('code', userId).slice(0, 10); }
   get code() { return Phone.codeOf(this.user.userId); }
   requestEntry(inv: Invite): { ok: boolean; why?: string } {
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
@@ -546,7 +590,8 @@ export class Phone {
     for (const rid of where) {
       const r = this.net.get(rid);
       if (!r) continue;
-      for (const e of this.d.store.values()) if (e.h.family === 'identity' && e.h.groupId === this.user.userId) r.depositIdentity(e);
+      const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
+      for (const e of mine) r.depositIdentity(e, false, mine);
       const nonce = r.challenge();
       out[rid] = r.putManifest(m, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) }).ok;
     }

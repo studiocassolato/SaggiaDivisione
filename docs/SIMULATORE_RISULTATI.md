@@ -237,6 +237,58 @@ Nel programma delle regole è cambiata una riga: una frontiera di blocco che ind
 
 ### Cosa resta da dire
 
-- **Chi viene rimosso non lo viene a sapere dal gruppo.** Dopo la rimozione nessuno cifra più nulla per lui, nemmeno l'evento che lo rimuove. Se ne accorge solo perché il relay non lo fa più entrare, e la sua app continua a mostrargli il gruppo come attuale. Si potrebbe mandargli quell'evento come ultima busta: è una scelta da fare.
+- **Chi viene rimosso ora lo viene a sapere.** Prima di pubblicare la lista che lo toglie, il telefono del proprietario gli lascia in casella un'ultima busta con il registro fino al punto in cui esce: la sua app mostra "sei stato rimosso" e il gruppo passa tra quelli passati (scenario T91). Limite noto: un telefono che la persona aggiunge *dopo* la rimozione non riceve l'avviso.
 - **Un membro scorretto può far comparire "con lacune note" agli altri** dichiarando cose inventate nel proprio riepilogo. Non ferma nessuno e non tocca i conti.
 - Il relay è finto: niente cifratura vera, niente rete vera, niente ritardi casuali di pochi secondi. Sono il lavoro successivo.
+
+## 11. La review interna del relay finto
+
+Prima di far leggere il lavoro ai revisori esterni, tre revisori automatici hanno provato a smontarlo, ognuno con un compito diverso.
+
+**Il primo ha confrontato il programma con il testo delle regole, il secondo ha attaccato recupero e spegnimenti.** Insieme 19 rilievi, tutti corretti, ognuno con un test che prima falliva (`simulator/test/review-interna.test.ts`). I sei più seri:
+
+1. **Una copia ritoccata di un blocco occupava il posto di quella vera.** Chi mandava al relay un blocco con lo stesso numero ma contenuto alterato impediva al blocco vero di entrare: il telefono rubato restava dentro. Ora il relay ricalcola il numero dal contenuto.
+2. **Chi aveva cambiato molti telefoni restava fuori.** Il limite "8 telefoni nuovi in 30 giorni" contava anche i vecchi già bloccati, e scattava quando una persona ripresentava tutta la sua storia in una volta. Ora contano solo i telefoni non bloccati.
+3. **Chiunque poteva prenotare il turno di risposta a una casella**, anche un telefono bloccato, e far aspettare gli altri. Ora serve essere riconosciuti dal relay.
+4. **Un evento finto con il mio nome fermava il mio telefono al riavvio.** Il controllo "qualcuno ha firmato al posto mio?" guardava il nome dichiarato e non la firma. Ora contano solo gli eventi con la mia firma vera.
+5. **Riporto dei saldi truccato scambiando i posti.** Nel gruppo nuovo, chi scriveva i riporti poteva mettere le etichette giuste ma i soldi sui posti sbagliati, trasformando un debito in un credito. Il controllo incrociato ora verifica anche i posti.
+6. **La seconda difesa contro il database tornato indietro non partiva da sola.** Ora il telefono si confronta con il relay prima della prima firma dopo ogni riavvio.
+
+**Il terzo ha controllato se i test "mordono".** Ha tolto i controlli dal programma uno alla volta (189 prove) e ha guardato se qualche test se ne accorgeva. In 88 casi nessun test se ne accorgeva: il controllo c'era, ma se un domani qualcuno lo avesse tolto per sbaglio, nessuno l'avrebbe saputo. Il gruppo più grosso riguardava il relay: nessun test provava a entrare da estraneo, da telefono bloccato o da membro di un altro gruppo. Ora c'è `simulator/test/controlli-relay.test.ts` (15 test): accessi rifiutati a ogni sportello, limiti su buste e riepiloghi (scadenze, 64 destinatari, 600 l'ora, 5000 al giorno, 64 KB), turni e spazio delle caselle, inviti ritoccati o di ex membri, elenco dei gruppi, liste firmate male. Ogni test è stato verificato togliendo di nuovo il controllo: fallisce.
+
+Lo stesso giro ha trovato un controllo che mancava davvero: chi ha già il gruppo e riceve un invito (per ritrovare il relay dopo un trasloco) non ne verificava la firma. Ora sì.
+
+### I controlli del telefono e le partite a caso
+
+Dopo i controlli del relay, anche quelli del telefono: `simulator/test/controlli-telefono.test.ts` (23 test). Coprono l'aiuto in casella (si aspetta chi ha già prenotato, si manda una volta sola, mai a un telefono bloccato), l'avviso di rimozione (fino all'uscita e non oltre, solo ciò che manca, mai a un telefono bloccato), i riepiloghi (oltre 64 destinatari, numero che riparte dal relay, 8 o 9 messaggi senza testo, limite dei 64 KB, elenco lungo di eventi radice), lo stato dello storico, la lista d'accesso, il recupero con le 24 parole, gli spegnimenti a metà firma e il riporto dei saldi. Verifica come per il relay: tolto il controllo, il test fallisce, in 30 casi su 31. L'unico che non fallisce è un controllo doppione: un riporto cancellato viene già scartato da un altro controllo.
+
+**Le partite a caso sulla rete ora si muovono.** Prima il gruppo restava sempre uguale, con un solo relay sempre acceso. Ora, durante una partita, Anna può rimuovere Carla, Dario può entrare con un invito (anche dopo un tentativo fallito), Bruno può bloccare il suo secondo telefono, e metà delle partite usano due relay, con il secondo che si spegne e si riaccende. Ogni busta che parte viene controllata: nessuna può essere cifrata per Carla se contiene un evento scritto dopo la sua rimozione, né per il telefono bloccato da chi sapeva del blocco. "Replicato" deve voler dire che lo ha un'altra persona. A rete calma, altri due giri non devono far partire nessuna busta. Abbiamo provato a togliere cinque controlli importanti: le partite se ne accorgono in tutti e cinque i casi.
+
+**E hanno trovato un difetto vero.** Chi entra in un gruppo *dopo* che qualcuno è stato rimosso non riusciva a verificare i vecchi eventi della persona uscita: restavano "in sospeso" per sempre, e il suo storico restava "con lacune note". Il motivo è che per verificarli gli serve la catena d'identità di chi è uscito. Il relay però non gliela dà, perché i due non sono mai stati nello stesso gruppo. E nemmeno gli altri membri gliela mandavano, perché si scambiavano solo le catene dei membri attuali. Ora il riepilogo di ogni telefono conta le catene d'identità di **tutti quelli che hanno occupato un posto**, compresi gli ex membri. Chi non le ha le riceve in casella dagli altri. La regola è aggiornata nel testo del protocollo (S5), con un test fisso.
+
+Le partite hanno anche mostrato un caso in cui "con lacune note" è la risposta giusta: se un evento è rimasto solo sul telefono di chi è stato rimosso o bloccato (scritto mentre il relay lo nascondeva, e poi il relay ha perso tutto), nessun altro può più averlo, e ogni telefono lo dice. Non è un difetto: è il protocollo che non promette ciò che non può sapere.
+
+### Cosa resta aperto
+
+- Una parte dei casi del terzo revisore riguarda controlli secondari, per esempio le ripubblicazioni prima della scadenza. Non hanno ancora un test dedicato.
+- Le partite a caso non fanno ancora rientrare chi è stato rimosso, e non cambiano il proprietario.
+
+## 12. Le review esterne della 0.7 e il dossier di audit
+
+Cinque fonti (due review di Fable, due di Grok, un dossier di audit) hanno esaminato la 0.7 con il relay finto. Ogni rilievo è stato riprodotto con un test sul codice di prima; le decisioni sono in [reviews/2026-12-04-protocol-v0.7-review-decisioni.md](../reviews/2026-12-04-protocol-v0.7-review-decisioni.md).
+
+Cosa è venuto fuori, in parole semplici:
+
+- **Un membro poteva far cadere il programma di tutti** mandando una sola busta con dentro un oggetto scritto male. Ora tutto ciò che non ha la forma di un evento si ignora all'ingresso.
+- **Un membro poteva impedire al proprietario di rimuoverlo**: un suo messaggio citava un evento inesistente, il gruppo restava "con lacune note" per sempre, e con lacune note il proprietario non firma decisioni. Ora contano solo le lacune che possono nascondere una decisione.
+- **Il blocco firmato da un ex membro non arrivava**: Bruno, rimosso, blocca il telefono che gli avevano rubato; il relay non lo conosceva più e la spesa da 900 del ladro restava nei conti. Ora il relay ricorda chi è stato nel gruppo.
+- **Chi subentra su un posto poteva annullare un pagamento ricevuto da chi c'era prima**: Carla perdeva 500. Ora conferme e annullamenti valgono solo per la persona scritta nell'impronta.
+- **Una voce "in sospeso" che non sarebbe mai stata valida** poteva unire due pagamenti; dopo l'Accept il saldo raddoppiava. Ora i controlli definitivi vengono prima.
+- **Trasporto**: un disturbatore poteva tenere ferma per ore la casella di un telefono nuovo; uno storico più grande della quota non arrivava mai; nove testi mancanti facevano rispedire 120 buste a ogni giro. Tutti corretti.
+- Il **controllo indipendente dei conti** ora verifica anche, dagli eventi grezzi, che ogni pagamento che conta abbia il sì di chi riceve.
+
+Tutti i test: 292, verdi.
+
+**Prova lunga sul PC di Nicola (2000 partite sulla rete).** Alla partita 149 un controllo è fallito: "Dario ha 19 eventi su 20". Non era un difetto del protocollo ma del controllo finale. Bruno blocca il suo secondo telefono, che aveva scritto un messaggio mai arrivato a nessuno; il messaggio successivo dello stesso telefono, che gli altri hanno, resta "mancano dati" per sempre, e nessuno lo inoltra a Dario, entrato dopo. È il comportamento giusto: un evento che non si potrà mai valutare non serve a nessuno, e rispedirlo farebbe partire buste all'infinito. Ora il controllo lo sa, e la partita è diventata un test fisso.
+
+Le stesse 2000 partite nel cloud hanno trovato un secondo caso, questo sì un difetto (introdotto dalla correzione V7-07 di oggi): Anna lasciava il turno di risposta nella casella di Bruno perché un altro lo aveva chiesto, ma quell'altro poi non aveva più nulla da mandare, e la sua vecchia richiesta teneva ferma la casella per 10 minuti. Ora una richiesta conta solo se è recente (2 minuti). Anche questa partita è un test fisso.

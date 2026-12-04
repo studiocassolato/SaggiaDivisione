@@ -11,9 +11,10 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (meno di un minuto, 193 test)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa un minuto, 292 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
-npm run fuzz:rete # 2.000 partite sulla rete con un relay che si comporta male (circa 25 minuti)
+npm run fuzz:rete # 2.000 partite sulla rete: membri che cambiano, due relay, relay che si comporta male (circa un'ora e dieci nel cloud). NO_SHRINK=1 per fermarsi subito al primo errore senza ridurlo
+                  # per rigiocare una partita fallita: FUZZ_SEED e FUZZ_PATH con i valori stampati (es. FUZZ_PATH=148 TRASPORTO_RUNS=2000 NO_SHRINK=1)
 npm run typecheck
 ```
 

@@ -2,8 +2,8 @@
 // ha il suo scatolone di eventi (store) e "sincronizzare" vuol dire copiarne
 // alcuni da uno scatolone all'altro, anche in disordine o solo in parte.
 import { eventIdOf, groupIdOf, keypair, makeEvent, sign, userIdOf, verify } from '../core/crypto.js';
-import { mergeCopies } from '../core/copies.js';
-import { evaluate, type EvalOptions, type GroupState } from '../core/evaluate.js';
+import { cleanCopy, mergeCopies } from '../core/copies.js';
+import { evaluate, shaped, type EvalOptions, type GroupState } from '../core/evaluate.js';
 import { H } from '../core/hash.js';
 import type { Domain, Ev, Family, Hash, Header } from '../core/types.js';
 
@@ -21,8 +21,19 @@ export class Replica {
   /** Una copia in più non peggiora mai ciò che si ha già: vedi core/copies.ts. */
   add(...evs: Ev[]) {
     for (const e of evs) {
-      const m = mergeCopies(this.store.get(e.id), e, this.sigOk);
-      if (m === null) this.undecided.push(e); else this.store.set(e.id, m);
+      if (!shaped(e)) continue; // non è nemmeno un evento: non si conserva e non si inoltra
+      const kept = this.store.get(e.id);
+      const m = mergeCopies(kept, e, this.sigOk);
+      if (m !== null) { this.store.set(e.id, m); continue; }
+      this.undecided.push(e);
+      // firme non ancora verificabili: il testo, se corrisponde all'impronta, si tiene comunque nella copia tenuta
+      const c = cleanCopy(e);
+      if (kept && kept.erasable === undefined && c.erasable !== undefined) this.store.set(e.id, { ...kept, erasable: c.erasable });
+    }
+    // appena arriva la chiave che mancava, le copie in attesa si riuniscono: chi inoltra ciò che ha non passa mai la copia sbagliata
+    if (this.undecided.length) {
+      const wait = this.undecided; this.undecided = [];
+      for (const u of wait) { const m = mergeCopies(this.store.get(u.id), u, this.sigOk); if (m === null) this.undecided.push(u); else this.store.set(u.id, m); }
     }
   }
   state(groupId: string, opts?: EvalOptions): GroupState {

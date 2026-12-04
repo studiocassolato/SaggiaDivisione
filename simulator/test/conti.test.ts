@@ -41,6 +41,16 @@ describe('il controllo dei conti si accorge degli errori', () => {
     st.registrations.find((r) => r.id === p.id)!.voided = true;
     expect(financeCheck(st, evs).join('\n')).toMatch(/senza nessuna registrazione valida/);
   });
+  test('un pagamento che conta senza il sì di chi riceve: il controllo suona (red team R-16)', () => {
+    const t = trio();
+    const q = t.b1.pay(t.g, 'mB', 'mC', 100); // firmata da chi PAGA: senza conferma di Carla non conta
+    t.w.syncAll();
+    const st = t.a1.state(t.g);
+    expect(st.payments.find((x) => x.registrations.includes(q.id))!.counts).toBe(false);
+    st.payments.find((x) => x.registrations.includes(q.id))!.counts = true; // il valutatore sbaglia...
+    st.balances.EUR = { mB: '100', mC: '-100' }; // ...e i saldi lo seguono: i numeri tornano
+    expect(financeCheck(st, [...t.a1.store.values()]).join('\n')).toMatch(/chi riceve non ha né registrato né confermato/);
+  });
   test('un saldo intestato a un posto che non esiste: il controllo suona', () => {
     const { st, evs } = scene();
     st.balances.EUR.mFantasma = '0';
