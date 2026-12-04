@@ -1,7 +1,7 @@
 # SaggiaDivisione — Specifica del protocollo distribuito
 
 **Versione:** 0.5 — bozza, 4 dicembre 2026
-**Stato:** regole riviste dopo le review esterne della 0.3 e della 0.4 (testi e decisioni punto per punto in [reviews/](../reviews/)). **Nessuna parte di questa versione è verificata.** Le correzioni della 0.5 sono passate per tre giri di attacco su carta (§17), che non sono una prova. Non è una specifica wire interoperabile. Il passo successivo è il simulatore (§17), non altra carta.
+**Stato:** regole riviste dopo le review esterne della 0.3 e della 0.4 (testi e decisioni punto per punto in [reviews/](../reviews/)). **Nessuna parte di questa versione è verificata.** Una prima esecuzione nel simulatore ha trovato un difetto serio in C3, dichiarato in §18 e non ancora corretto ([SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md)). Le correzioni della 0.5 sono passate per tre giri di attacco su carta (§17), che non sono una prova. Non è una specifica wire interoperabile. Il passo successivo è il simulatore (§17), non altra carta.
 
 Le spiegazioni senza gergo sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md), [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md) e [GUIDA_SPESE.md](GUIDA_SPESE.md). La sintesi è in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md). L'elenco compatto delle regole, in inglese, è in [REGOLE_CONSOLIDATE.md](REGOLE_CONSOLIDATE.md). Le differenze rispetto alle versioni precedenti sono in §19.
 
@@ -168,7 +168,7 @@ Uno per gruppo, **lineare**.
 
 Fork = due anelli con azione che, tolti di mezzo gli anelli trasparenti, hanno lo stesso predecessore. Si valuta dall'inizio del registro in avanti, e a ogni fork passa un solo figlio: quello con l'eventId più basso. I rami perdenti sono **nulli** per intero: non hanno effetto, sono mostrati al proprietario come "da rifare", e tutti i membri sono avvisati. Un evento del registro il cui predecessore è nullo, o non è un anello, è nullo anche lui e non viene mai riattaccato altrove. I vincoli di ogni anello (C8, C10) si verificano sullo stato accumulato dagli anelli con azione che lo precedono.
 
-In pratica: se un dispositivo rubato scrive anelli nel registro e i dispositivi onesti ci costruiscono sopra per settimane, bloccare il ladro rende trasparenti i suoi anelli, compresi quelli che aveva tenuto nascosti per farli vincere dopo, e lascia in vigore tutto ciò che gli onesti hanno scritto.
+In pratica: se un dispositivo rubato scrive anelli nel registro e i dispositivi onesti ci costruiscono sopra per settimane, bloccare il ladro rende trasparenti i suoi anelli, compresi quelli che aveva tenuto nascosti per farli vincere dopo. **Non è vero, però, che il blocco lasci sempre in vigore tutto ciò che gli onesti hanno scritto**, come questa specifica affermava fino al 4 dicembre 2026: il simulatore ha mostrato che un anello onesto scritto sopra un anello del ladro, una volta che questo diventa trasparente, si ritrova fratello di un anello onesto più vecchio, e uno dei due diventa nullo con tutto ciò che lo segue (difetto R1 in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md), con una correzione proposta e non ancora adottata). Fino alla correzione, dopo il blocco di un proprio dispositivo principale il proprietario deve ricontrollare il registro e rifare ciò che risulta "da rifare".
 
 La 0.4 aveva due regole in più, entrambe tolte. Una squalificava chi "conosceva l'altro ramo": colpiva solo chi dichiarava onestamente ciò che sapeva (E5). L'altra faceva vincere sempre la radice: ma una radice usata da un dispositivo rimasto indietro avrebbe annullato tutto ciò che non conosceva. Lo spareggio per eventId è l'unico per hash rimasto: riguarda solo due dispositivi onesti dello stesso proprietario che scrivono insieme, e il perdente si rifà. Per questo un client firma anelli solo da una replica senza lacune note e senza frontiere di blocco mancanti.
 
@@ -483,6 +483,8 @@ Otto giri di revisione su carta della 0.3 avevano trovato 185 difetti, 63 gravi 
 
 Ordine di lavoro: (1) nucleo in TypeScript puro; (2) simulatore; (3) relay Docker; (4) chatboard; (5) spese. **Il simulatore viene prima della chatboard.**
 
+**Stato al 4 dicembre 2026.** Il nucleo e una prima versione del simulatore esistono in [simulator/](../simulator/): coprono identità, registro, membership, quarantena, spese, pagamenti e chat, con 43 dei 64 scenari del catalogo e partite casuali con avversario. Non coprono ancora il trasporto (§10), i crash di I9 né l'elenco esaustivo delle storie piccole. Cosa hanno trovato è in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md).
+
 Il simulatore genera migliaia di storie casuali con dispositivi virtuali e a ogni storia verifica:
 
 - **convergenza:** repliche con lo stesso insieme di eventi hanno lo stesso stato, in ogni permutazione dell'ordine di arrivo;
@@ -589,6 +591,8 @@ Oltre alle storie casuali si mantiene un catalogo permanente: **ogni difetto tro
 | 24 parole necessarie per aggiungere e bloccare dispositivi | Scelta voluta. Se il foglio non è a portata di mano il blocco tarda; il danno è limitato perché la frontiera vale anche a posteriori |
 | Digitare le 24 parole su un telefono | Il telefono deve essere fidato in quel momento. Mai nel browser o su dispositivi condivisi (strada B, §12) |
 | Spareggio per eventId in C3 | Unico rimasto. Vale solo tra anelli con azione: quelli di un dispositivo bloccato fuori frontiera non partecipano |
+| Decisioni oneste scritte sopra un anello del ladro (R1) | **Difetto trovato dal simulatore, non corretto.** Dopo il blocco, la decisione onesta e quelle più vecchie diventano rivali e una parte diventa nulla: nel caso peggiore tutti i membri risultano fuori dal gruppo e le loro voci in sospeso. Niente si perde, ma va rifatto a mano. Correzione proposta e provata in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md) |
+| Frontiera "nessun evento" (R2) | Non esiste: "frontiera non ancora indicata" e "niente da accettare" si scrivono allo stesso modo. Proposta in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md) |
 | Furto di un dispositivo principale del proprietario prima del blocco | Può aggiungere e rimuovere membri finché non è bloccato; si rimedia con frontiera e Annul |
 | Modifiche tardive che riaprono un conflitto chiuso | Accettato (§9.1): visibile, mai silenzioso |
 | Gruppo di due | Nessun terzo testimone; lo storico si confronta con una sola fonte |
