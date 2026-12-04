@@ -258,13 +258,17 @@ Prima di far leggere il lavoro ai revisori esterni, tre revisori automatici hann
 
 Lo stesso giro ha trovato un controllo che mancava davvero: chi ha già il gruppo e riceve un invito (per ritrovare il relay dopo un trasloco) non ne verificava la firma. Ora sì.
 
-### Cosa resta aperto di questo giro
+### I controlli del telefono e le partite a caso
 
-Il terzo revisore è stato fermato prima della fine. Dei suoi 88 casi ne sono coperti circa 35; gli altri riguardano il telefono più che il relay, e sono controlli che esistono ma non hanno ancora un test dedicato:
+Dopo i controlli del relay, anche quelli del telefono: `simulator/test/controlli-telefono.test.ts` (23 test). Coprono l'aiuto in casella (si aspetta chi ha già prenotato, si manda una volta sola, mai a un telefono bloccato), l'avviso di rimozione (fino all'uscita e non oltre, solo ciò che manca, mai a un telefono bloccato), i riepiloghi (oltre 64 destinatari, numero che riparte dal relay, 8 o 9 messaggi senza testo, limite dei 64 KB, elenco lungo di eventi radice), lo stato dello storico, la lista d'accesso, il recupero con le 24 parole, gli spegnimenti a metà firma e il riporto dei saldi. Verifica come per il relay: tolto il controllo, il test fallisce, in 30 casi su 31. L'unico che non fallisce è un controllo doppione: un riporto cancellato viene già scartato da un altro controllo.
 
-- l'aiuto in casella (non rispedire all'infinito, non scrivere a telefoni bloccati) e alcune asserzioni "casella vuota" che sono vere per costruzione;
-- i casi limite dello spegnimento a metà firma (gruppo perso con contatore già avanti, doppio ingresso);
-- il riporto dei saldi con riporti cancellati o valute presenti da una sola parte;
-- le partite a caso sulla rete: membri e telefoni non cambiano mai durante la partita, c'è un solo relay sempre acceso, e non si controlla che nessuna busta sia cifrata per chi non doveva.
+**Le partite a caso sulla rete ora si muovono.** Prima il gruppo restava sempre uguale, con un solo relay sempre acceso. Ora, durante una partita, Anna può rimuovere Carla, Dario può entrare con un invito (anche dopo un tentativo fallito), Bruno può bloccare il suo secondo telefono, e metà delle partite usano due relay, con il secondo che si spegne e si riaccende. Ogni busta che parte viene controllata: nessuna può essere cifrata per Carla se contiene un evento scritto dopo la sua rimozione, né per il telefono bloccato da chi sapeva del blocco. "Replicato" deve voler dire che lo ha un'altra persona. A rete calma, altri due giri non devono far partire nessuna busta. Abbiamo provato a togliere cinque controlli importanti: le partite se ne accorgono in tutti e cinque i casi.
 
-Sono il primo lavoro del prossimo giro, insieme alle review esterne della 0.7.
+**E hanno trovato un difetto vero.** Chi entra in un gruppo *dopo* che qualcuno è stato rimosso non riusciva a verificare i vecchi eventi della persona uscita: restavano "in sospeso" per sempre, e il suo storico restava "con lacune note". Il motivo è che per verificarli gli serve la catena d'identità di chi è uscito. Il relay però non gliela dà, perché i due non sono mai stati nello stesso gruppo. E nemmeno gli altri membri gliela mandavano, perché si scambiavano solo le catene dei membri attuali. Ora il riepilogo di ogni telefono conta le catene d'identità di **tutti quelli che hanno occupato un posto**, compresi gli ex membri. Chi non le ha le riceve in casella dagli altri. La regola è aggiornata nel testo del protocollo (S5), con un test fisso.
+
+Le partite hanno anche mostrato un caso in cui "con lacune note" è la risposta giusta: se un evento è rimasto solo sul telefono di chi è stato rimosso o bloccato (scritto mentre il relay lo nascondeva, e poi il relay ha perso tutto), nessun altro può più averlo, e ogni telefono lo dice. Non è un difetto: è il protocollo che non promette ciò che non può sapere.
+
+### Cosa resta aperto
+
+- Una parte dei casi del terzo revisore riguarda controlli secondari, per esempio le ripubblicazioni prima della scadenza. Non hanno ancora un test dedicato.
+- Le partite a caso non fanno ancora rientrare chi è stato rimosso, e non cambiano il proprietario.

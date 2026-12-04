@@ -36,6 +36,14 @@ export function findCreateGroup(store: Map<Hash, Ev>, g: string): Ev | undefined
   return undefined;
 }
 
+/**
+ * Le persone di cui serve la catena d'identità per valutare il gruppo: il proprietario e CHIUNQUE abbia occupato un posto,
+ * anche se ora è uscito. Chi entra dopo una rimozione deve poter verificare gli eventi vecchi di chi è uscito.
+ */
+export function identityUsers(st: GroupState): string[] {
+  return [...new Set<string>([st.owner!, ...st.intervals.map((i) => i.user), ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)])].sort();
+}
+
 /** Il riepilogo (checkpoint, S5) di ciò che una replica possiede e ha valutato per un gruppo. Dimensione sempre limitata. */
 export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState): CheckpointBody {
   const cg = findCreateGroup(store, g);
@@ -67,8 +75,7 @@ export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState):
   }
   roots.sort();
   body.roots = roots.length <= 128 ? { ids: roots, count: roots.length, hash: H('ids', ...roots) } : { count: roots.length, hash: H('ids', ...roots) };
-  const users = new Set<string>([st.owner!, ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)]);
-  for (const u of [...users].sort()) {
+  for (const u of identityUsers(st)) {
     const ids = [...store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort();
     body.identity[u] = { count: ids.length, hash: H('ids', ...ids) };
   }
@@ -171,7 +178,7 @@ export class Phone {
       const s = this.sess(r);
       const users = new Set<string>([this.user.userId, ...(r.readList(s, g)?.users ?? [])]);
       const st = this.st(g);
-      if (st.exists) for (const x of st.seats.values()) if (x.holder) users.add(x.holder);
+      if (st.exists) for (const u of identityUsers(st)) users.add(u);
       for (const u of users) {
         // i blocchi per primi: il relay limita gli AddDevice dei soli dispositivi non bloccati
         const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
@@ -318,7 +325,7 @@ export class Phone {
     mine.sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1));
     const myRoots = rootSummary(this.d.store, g, st);
     const mineId: Record<string, Ev[]> = {};
-    for (const u of new Set<string>([st.owner!, ...[...st.seats.values()].map((x) => x.holder).filter((x): x is string => !!x)]))
+    for (const u of identityUsers(st))
       mineId[u] = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => (a.id < b.id ? -1 : 1));
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
