@@ -1,7 +1,7 @@
 // Il TELEFONO visto dal lato della rete: cosa fa un client onesto con il relay (§10, §12, §13).
 // Usa le regole del nucleo (evaluate) per sapere chi è membro; il relay non decide mai nulla.
 import { eventIdOf, groupIdOf, verify } from '../core/crypto.js';
-import { evalIdentity, shaped, type GroupState } from '../core/evaluate.js';
+import { evalIdentity, identityKind, shaped, type GroupState } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash } from '../core/types.js';
 import { DAY, LIMITS, VirtualRelay, Clock, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
@@ -44,6 +44,11 @@ export function identityUsers(st: GroupState): string[] {
   return [...new Set<string>([st.owner!, ...st.intervals.map((i) => i.user), ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)])].sort();
 }
 
+/** la catena d'identità di un utente, come la fanno girare i telefoni: solo AddDevice e BlockDevice autentici (audit TEL-01) */
+export function chainOf(store: Map<Hash, Ev>, u: string): Ev[] {
+  return [...store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u && identityKind(e) !== null);
+}
+
 /** Il riepilogo (checkpoint, S5) di ciò che una replica possiede e ha valutato per un gruppo. Dimensione sempre limitata. */
 export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState): CheckpointBody {
   const cg = findCreateGroup(store, g);
@@ -73,7 +78,7 @@ export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState):
   roots.sort();
   body.roots = roots.length <= 128 ? { ids: roots, count: roots.length, hash: H('ids', ...roots) } : { count: roots.length, hash: H('ids', ...roots) };
   for (const u of identityUsers(st)) {
-    const ids = [...store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort();
+    const ids = chainOf(store, u).map((e) => e.id).sort();
     body.identity[u] = { count: ids.length, hash: H('ids', ...ids) };
   }
   // limite di 64 KB: se un dispositivo ha prodotto una valanga di fork, le sue teste si omettono
@@ -207,7 +212,7 @@ export class Phone {
       if (st.exists) for (const u of identityUsers(st)) users.add(u);
       for (const u of users) {
         // i blocchi per primi: il relay limita gli AddDevice dei soli dispositivi non bloccati
-        const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
+        const mine = chainOf(this.d.store, u).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
         const theirs = r.readIdentity(s, u);
         const have = new Set(theirs.map((e) => e.id));
         for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e, false, mine);
@@ -217,6 +222,9 @@ export class Phone {
   }
   private incoming(e: Ev) {
     if (!shaped(e)) return; // non è nemmeno un evento
+    // un evento d'identità si verifica sempre da solo: se non è un AddDevice/BlockDevice autentico non lo tengo,
+    // altrimenti un co-membro potrebbe farmi girare per sempre una catena "sporca" (audit TEL-01)
+    if (e.h.family === 'identity' && identityKind(e) === null) return;
     // seconda difesa di I9: un evento autentico firmato con la MIA chiave che il mio database non ha = database tornato indietro
     if (signerDevice(e) === this.me && e.h.groupId && !this.d.store.has(e.id) && e.id === eventIdOf(e.h) && this.d.signRaw(e.id) === e.sig) {
       this.noSign.add(e.h.groupId);
@@ -245,7 +253,9 @@ export class Phone {
     }
   }
 
-  pull(g: string) {
+  /** legge dai relay; restituisce true se ha potuto confrontarsi con il proprio ultimo riepilogo su almeno un relay (I9) */
+  pull(g: string): boolean {
+    let compared = false;
     if (!this.relaysOf(g).length) this.alert('nessun relay raggiungibile: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro');
     this.syncIdentity(g);
     for (const r of this.relaysOf(g)) {
@@ -271,6 +281,7 @@ export class Phone {
       }
       for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
       const seen = this.cps.get(g) ?? new Map<Hash, Checkpoint>();
+      compared = true; // accesso concesso: i miei riepiloghi su questo relay li vedo (anche se non ce n'è nessuno)
       for (const c of r.checkpoints(s, g)) {
         if (c.device === this.me) {
           // seconda difesa di I9: il MIO ultimo riepilogo mostra eventi miei che il database non ha più
@@ -297,6 +308,7 @@ export class Phone {
         if (e && (e.h.groupId === g || e === cg) && !this.delivery(g, id).replicated) this.closed.delete(id);
       }
     }
+    return compared;
   }
 
   private validCps(g: string): Checkpoint[] { return [...(this.cps.get(g)?.values() ?? [])].filter((c) => c.expiresAt > this.net.clock.now); }
@@ -368,7 +380,7 @@ export class Phone {
     const myRoots = rootSummary(this.d.store, g, st);
     const mineId: Record<string, Ev[]> = {};
     for (const u of identityUsers(st))
-      mineId[u] = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => (a.id < b.id ? -1 : 1));
+      mineId[u] = chainOf(this.d.store, u).sort((a, b) => (a.id < b.id ? -1 : 1));
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
       if (!s.ok(g)) continue;
@@ -424,7 +436,7 @@ export class Phone {
     // una fonte con più eventi radice, o con una catena d'identità più lunga della mia (o lunga uguale ma diversa),
     // dice che mi manca qualcosa anche quando il riepilogo non elenca gli id (review P-04, red team RTC-23)
     const myRoots = rootSummary(this.d.store, g, st);
-    const myId = (u: string) => { const ids = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort(); return { count: ids.length, hash: H('ids', ...ids) }; };
+    const myId = (u: string) => { const ids = chainOf(this.d.store, u).map((e) => e.id).sort(); return { count: ids.length, hash: H('ids', ...ids) }; };
     const ahead = (his: { count: number; hash: string }, mine: { count: number; hash: string }) => his.hash !== mine.hash && his.count >= mine.count;
     const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h)))
       || (c.body.roots.ids ? c.body.roots.ids.some((h) => !this.d.store.has(h)) : ahead(c.body.roots, myRoots))
@@ -457,7 +469,7 @@ export class Phone {
       if (former.length) l.former = former;
       l.sig = o.root ? o.root.rootSignRaw(listHash(l)) : this.d.signRaw(listHash(l));
       if (cur) this.farewell(g, r, cur.users.filter((u) => !users.includes(u)));
-      const res = r.publishList(l, cur ? [] : [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId));
+      const res = r.publishList(l, cur ? [] : chainOf(this.d.store, this.user.userId));
       if (!res.ok) { all = false; why = res.why; } else { r.admitted(g); this.listSeen.set(r.id + '|' + g, l.counter); }
     }
     return { ok: all, why };
@@ -487,7 +499,7 @@ export class Phone {
       // e senza di loro un telefono nuovo o un membro entrato nel frattempo restano "da verificare" (review P-03)
       const groupEvs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
       const signers = new Set<string>(groupEvs.map((e) => (e.h.signer.kind === 'root' ? e.h.signer.userId : id.devices.get(e.h.signer.deviceId)?.userId)).filter((u): u is string => !!u));
-      const evs = [...[...this.d.store.values()].filter((e) => e.h.family === 'identity' && signers.has(e.h.groupId ?? '')), ...groupEvs];
+      const evs = [...[...signers].flatMap((u) => chainOf(this.d.store, u)), ...groupEvs];
       for (const dv of id.devices.values()) {
         if (dv.userId !== u || id.access(dv.deviceId) !== 'active') continue;
         const c = cps.get(dv.deviceId);
@@ -571,25 +583,43 @@ export class Phone {
    *  potrebbe fabbricarsi in pochi secondi un'identità con lo stesso codice (red team R-18.3) */
   static codeOf(userId: string) { return H('code', userId).slice(0, 10); }
   get code() { return Phone.codeOf(this.user.userId); }
-  requestEntry(inv: Invite): { ok: boolean; why?: string } {
+  requestEntry(inv: Invite): { ok: boolean; why?: string; perRelay?: Record<string, string> } {
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
-    const chain = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId);
-    let out: { ok: boolean; why?: string } = { ok: false, why: 'nessun relay raggiungibile' };
+    const chain = chainOf(this.d.store, this.user.userId);
+    // basta che UN relay accetti: il proprietario vede la richiesta lì (audit TEL-06). Si dice anche l'esito di ciascuno.
+    const perRelay: Record<string, string> = {};
+    let ok = false, why = 'nessun relay raggiungibile';
     for (const id of inv.relays) {
       const r = this.net.get(id);
       if (!r) continue;
       const nonce = r.challenge();
-      out = r.requestEntry(inv, this.me, chain, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) });
+      const res = r.requestEntry(inv, this.me, chain, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) });
+      perRelay[id] = res.ok ? 'ok' : res.why;
+      if (res.ok) ok = true; else why = res.why;
     }
-    return out;
+    return ok ? { ok: true, perRelay } : { ok: false, why, perRelay };
   }
   pendingRequests(g: string): (EntryRequest & { code: string })[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)).map((q) => ({ ...q, code: Phone.codeOf(q.userId) })); }
   /** il proprietario ammette: legge dal relay la catena d'identità di chi chiede, firma l'AddMember e pubblica la nuova lista */
   admit(g: string, req: EntryRequest, memberId: string) {
     for (const r of this.relaysOf(g)) for (const e of r.readIdentity(this.sess(r), req.userId)) this.d.add(e);
     this.signed(g, () => this.d.addMember(g, memberId, { userId: req.userId } as User));
-    this.publishList(g);
+    // S8.2: AddMember E nuova lista. Se c'è una rimozione non ancora confermata, la lista intera non parte: allora
+    // pubblico intanto una lista che AGGIUNGE il nuovo membro e lascia per ora chi è in uscita (audit TEL-05)
+    let res = this.publishList(g);
+    if (!res.ok) {
+      const cur = this.relaysOf(g).map((r) => r.readList(this.sess(r), g)).find((l) => !!l);
+      if (cur) res = this.publishList(g, { users: [...new Set([...cur.users, ...this.st(g).currentMembers])].sort() });
+    }
     this.push(g);
+    return res;
+  }
+  /** per il processo che firma: membro attuale senza aggiornamenti in sospeso, oppure creatore prima del primo AddMember (S8.5, E9) */
+  mayStartSigning(g: string): boolean {
+    const st = this.st(g);
+    if (st.exists && st.currentMembers.includes(this.user.userId)) return st.toUpdate.length === 0;
+    const cg = findCreateGroup(this.d.store, g);
+    return !!cg && signerDevice(cg) === this.me && !st.currentMembers.length;
   }
   /** un membro non firma né pubblica nulla finché non ha valutato il proprio AddMember efficace */
   canSign(g: string): boolean { const st = this.st(g); return st.exists && st.currentMembers.includes(this.user.userId) && !this.noSign.has(g) && st.toUpdate.length === 0; }
@@ -613,7 +643,7 @@ export class Phone {
     for (const rid of where) {
       const r = this.net.get(rid);
       if (!r) continue;
-      const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
+      const mine = chainOf(this.d.store, this.user.userId).sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'));
       for (const e of mine) r.depositIdentity(e, false, mine);
       const nonce = r.challenge();
       out[rid] = r.putManifest(m, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) }).ok;

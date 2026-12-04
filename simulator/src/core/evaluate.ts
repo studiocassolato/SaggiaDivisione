@@ -76,27 +76,38 @@ function rootAuthentic(e: Ev): boolean {
   return s.kind === 'root' && userIdOf(s.rootPub) === s.userId && e.id === eventIdOf(e.h) && verify(s.rootPub, e.id, e.sig);
 }
 
+/**
+ * Un evento d'identità che conta: AddDevice o BlockDevice nella forma giusta, firmato dalla radice del proprio utente.
+ * Tutto il resto (firma sbagliata, tipo sconosciuto, schema nuovo) è opaco e il telefono non lo fa girare (audit TEL-01).
+ */
+export function identityKind(e: Ev): 'AddDevice' | 'BlockDevice' | null {
+  if (!shaped(e) || !wellFormed(e.h) || e.h.family !== 'identity') return null;
+  if (e.h.schemaVersion !== 1 || e.h.v !== 1) return null; // schema o intestazione sconosciuti: opachi, non aggiungono e non bloccano nulla (E9)
+  // forma di un evento d'identità (I1): niente deps, auth, prev, seq, dominio; un AddDevice non cita nulla, un BlockDevice cita un solo dispositivo
+  if (e.h.deps.length || e.h.auth !== null || e.h.prev !== undefined || e.h.seq !== undefined || e.h.domain !== undefined) return null;
+  if (e.h.refs.length !== (e.h.type === 'BlockDevice' ? 1 : 0)) return null;
+  if (!rootAuthentic(e)) return null;
+  const s = e.h.signer as { kind: 'root'; userId: string };
+  if (e.h.groupId !== s.userId) return null;
+  if (e.h.type === 'AddDevice') {
+    const p = e.h.payload ?? {};
+    if (![1, 2, 3, 4].includes(p.slot)) return null;
+    if (p.role !== 'principal' && p.role !== 'simple') return null;
+    if (typeof p.signPub !== 'string' || !verify(p.signPub, H('enroll', p.signPub), p.pop)) return null;
+    return 'AddDevice';
+  }
+  return e.h.type === 'BlockDevice' ? 'BlockDevice' : null; // tipi d'identità sconosciuti: opachi, non bloccano nulla (E9)
+}
+
 export function evalIdentity(all: Iterable<Ev>): Identity {
   const devices = new Map<Hash, DeviceInfo>();
   const blocks = new Map<Hash, Ev>();
   for (const e of all) {
-    if (!shaped(e) || !wellFormed(e.h) || e.h.family !== 'identity') continue;
-    if (e.h.schemaVersion !== 1 || e.h.v !== 1) continue; // schema o intestazione sconosciuti: opachi, non aggiungono e non bloccano nulla (E9)
-    // forma di un evento d'identità (I1): niente deps, auth, prev, seq, dominio; un AddDevice non cita nulla, un BlockDevice cita un solo dispositivo
-    if (e.h.deps.length || e.h.auth !== null || e.h.prev !== undefined || e.h.seq !== undefined || e.h.domain !== undefined) continue;
-    if (e.h.refs.length !== (e.h.type === 'BlockDevice' ? 1 : 0)) continue;
-    if (!rootAuthentic(e)) continue;
-    const s = e.h.signer as { kind: 'root'; userId: string };
-    if (e.h.groupId !== s.userId) continue;
-    if (e.h.type === 'AddDevice') {
-      const p = e.h.payload ?? {};
-      if (![1, 2, 3, 4].includes(p.slot)) continue;
-      if (p.role !== 'principal' && p.role !== 'simple') continue;
-      if (typeof p.signPub !== 'string' || !verify(p.signPub, H('enroll', p.signPub), p.pop)) continue;
+    const k = identityKind(e);
+    if (k === 'AddDevice') {
+      const p = e.h.payload, s = e.h.signer as { kind: 'root'; userId: string };
       devices.set(e.id, { deviceId: e.id, userId: s.userId, signPub: p.signPub, slot: p.slot, role: p.role, blocks: [] });
-    } else if (e.h.type === 'BlockDevice') {
-      blocks.set(e.id, e);
-    } // tipi d'identità sconosciuti: opachi, non bloccano nulla (E9)
+    } else if (k === 'BlockDevice') blocks.set(e.id, e);
   }
   for (const b of blocks.values()) {
     const d = devices.get(b.h.refs[0]);

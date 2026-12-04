@@ -438,7 +438,9 @@ export class VirtualRelay {
     const keep = before ? new Map(before) : undefined;
     const times = this.s.idTimes.length;
     const undo = (why: string) => { if (keep) this.s.identity.set(s0.userId, keep); else this.s.identity.delete(s0.userId); this.s.idTimes.length = times; return no(why); };
-    for (const e of [...chain].sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'))) { const r = this.depositIdentity(e, true, chain); if (!r.ok) return undo(r.why); }
+    // un elemento rifiutato (firma sbagliata, tipo che il relay non conosce) non fa rifiutare il resto della catena:
+    // decide solo se il dispositivo che chiede risulta davvero di quell'utente (audit TEL-01, S0)
+    for (const e of [...chain].sort((a, b) => Number(b.h.type === 'BlockDevice') - Number(a.h.type === 'BlockDevice'))) this.depositIdentity(e, true, chain);
     const nd = this.ident().devices.get(deviceId);
     if (!nd || nd.userId !== s0.userId) return undo('il dispositivo non appartiene a quella identità');
     if (!verify(nd.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return undo('manca la prova di possesso della chiave del dispositivo');

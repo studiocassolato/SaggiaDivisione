@@ -75,7 +75,7 @@ describe('T14 spegnimento in ognuno dei punti tra i tre passi della firma (I9)',
     expect(t.app.restart()[t.g]).toBe('non firmare');
     const u = conApp();
     u.firma('zero');
-    u.b1.msg(u.g, 'fuori procedura 1'); u.b1.msg(u.g, 'fuori procedura 2');
+    u.b1.gate = null; u.b1.msg(u.g, 'fuori procedura 1'); u.b1.msg(u.g, 'fuori procedura 2'); // client guasto: scavalca il processo che firma
     expect(u.app.restart()[u.g]).toBe('non firmare');
   });
 

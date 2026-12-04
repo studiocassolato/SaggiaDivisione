@@ -25,7 +25,11 @@ export class SigningApp {
   pending = new Map<string, { from: number; to: number }>();
   /** gruppi in cui, dopo l'avvio, manca ancora il confronto con il proprio ultimo riepilogo sul relay (seconda difesa) */
   toCompare = new Set<string>();
-  constructor(readonly phone: Phone) { phone.gate = (g, make) => this.sign(g, make); }
+  constructor(readonly phone: Phone) {
+    phone.gate = (g, make) => this.sign(g, make);
+    // anche le firme chieste da funzioni di libreria (riporto, Join prima di una firma della radice) passano di qui (audit TEL-03)
+    phone.d.gate = (g, make) => this.sign(g, make);
+  }
   private get d() { return this.phone.d; }
 
   // ---- database
@@ -83,10 +87,14 @@ export class SigningApp {
   /** Una firma, nei tre passi. `make` usa il Device per creare l'evento (passo 1). */
   sign(g: string, make: (o?: SignOpts) => Ev, crash?: CrashPoint): Ev {
     // seconda difesa: prima della PRIMA firma dopo l'avvio, se un relay è raggiungibile, confronto il database con ciò che il relay ha di mio
-    if (this.toCompare.has(g) && this.status.get(g) === 'pubblica' && this.phone.relaysOf(g).length) { this.phone.pull(g); this.toCompare.delete(g); }
+    // il confronto conta come fatto solo se è avvenuto davvero: con l'accesso negato resta "da confrontare" (audit TEL-04)
+    if (this.toCompare.has(g) && this.status.get(g) === 'pubblica' && this.phone.relaysOf(g).length) { if (this.phone.pull(g)) this.toCompare.delete(g); }
     if (!this.canSign(g)) throw new Error('questo telefono non firma in questo gruppo');
+    // S8.5 ed E9: non firmo in un gruppo di cui non sono (ancora) membro, né con un aggiornamento in sospeso. Fa eccezione
+    // il creatore prima del proprio primo AddMember (audit TEL-07)
+    if (!this.phone.mayStartSigning(g)) throw new Error('questo telefono non firma in questo gruppo: non è membro o deve aggiornarsi');
     const before = this.d.last.get(g)?.h.seq ?? -1;
-    const ev = make(); // 1) database: evento (ed eventuali Join) + outbox, una sola transazione
+    const ev = this.d.insideGate(make); // 1) database: evento (ed eventuali Join) + outbox, una sola transazione
     const after = this.d.last.get(g)?.h.seq ?? -1;
     if (after > before) this.pending.set(g, { from: before + 1, to: after });
     if (crash === 'tra 1 e 2') throw new Crash(crash);

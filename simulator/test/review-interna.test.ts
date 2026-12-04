@@ -213,7 +213,8 @@ describe('firma e spegnimenti (I9)', () => {
     expect(app.restart()[t.g]).toBe('completa il passo 2');
     app.sign(t.g, () => t.b1.msg(t.g, 'due'));
     // ma un database avanti di più eventi SENZA una transazione che lo spieghi resta un'anomalia
-    t.b1.msg(t.g, 'fuori procedura 1'); t.b1.msg(t.g, 'fuori procedura 2');
+    // firme fatte scavalcando il processo che firma (un client guasto): qui si stacca il cancello apposta
+    t.b1.gate = null; t.b1.msg(t.g, 'fuori procedura 1'); t.b1.msg(t.g, 'fuori procedura 2');
     expect(app.restart()[t.g]).toBe('non firmare');
   });
 

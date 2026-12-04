@@ -37,13 +37,31 @@ export function matchSeats(oldSt: GroupState, newSt: GroupState, byHand: Record<
   return { map, unmatched: unmatched.sort() };
 }
 
-/** Scrive nel gruppo nuovo una spesa di riporto per ogni debito (più d'una se supera il limite di una spesa). */
+/**
+ * Scrive nel gruppo nuovo una spesa di riporto per ogni debito (più d'una se supera il limite di una spesa).
+ * Prima controlla che TUTTI i posti abbiano un abbinamento: se ne manca uno non firma nulla. Salta ciò che è già stato
+ * riportato (spese correnti del gruppo nuovo con lo stesso vecchio gruppo e gli stessi due vecchi posti): così si può
+ * rilanciare senza raddoppiare i debiti (audit TEL-02).
+ */
 export function carryOver(on: Device, newG: string, oldG: string, oldSt: GroupState, map: Record<string, string>, maxAmount: bigint = MAX_AMOUNT): Ev[] {
+  const at = (k: string) => (Object.hasOwn(map, k) ? map[k] : undefined);
+  const debts = debtsOf(oldSt.balances);
+  for (const d of debts) if (!at(d.creditor) || !at(d.debtor)) throw new Error(`posto senza abbinamento: ${!at(d.creditor) ? d.creditor : d.debtor}`);
+  // già riportato, per valuta, creditore e debitore vecchi
+  const done = new Map<string, bigint>();
+  const st0 = on.state(newG);
+  for (const x of st0.expenses) {
+    if (x.deleted || !x.current) continue;
+    const p = on.store.get(x.current)?.h.payload;
+    if (!p?.carry || p.carry.groupId !== oldG || typeof p.total !== 'string') continue;
+    const k = `${p.currency}|${p.carry.creditor}|${p.carry.debtor}`;
+    done.set(k, (done.get(k) ?? 0n) + BigInt(p.total));
+  }
   const out: Ev[] = [];
-  for (const d of debtsOf(oldSt.balances)) {
-    const payer = Object.hasOwn(map, d.creditor) ? map[d.creditor] : undefined, member = Object.hasOwn(map, d.debtor) ? map[d.debtor] : undefined;
-    if (!payer || !member) throw new Error(`posto senza abbinamento: ${!payer ? d.creditor : d.debtor}`);
-    for (let left = d.amount; left > 0n; ) {
+  for (const d of debts) {
+    const payer = at(d.creditor)!, member = at(d.debtor)!;
+    const already = done.get(`${d.currency}|${d.creditor}|${d.debtor}`) ?? 0n;
+    for (let left = d.amount - already; left > 0n; ) {
       const part = left > maxAmount ? maxAmount : left;
       left -= part;
       const seen = on.state(newG).holdersAt(on.state(newG).path.at(-1)!, [payer, member]);
