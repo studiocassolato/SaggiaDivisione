@@ -1,6 +1,6 @@
 # Proposta: i canali di pagamento nel profilo
 
-*Proposta di progetto · non in vigore · riferita alla bozza 0.6 del protocollo · 4 dicembre 2026*
+*Proposta di progetto · non in vigore · riferita alla bozza 0.7 del protocollo · 4 dicembre 2026*
 
 > **Stato.** È una proposta da discutere, non una regola. Le regole in vigore sono solo quelle di [PROTOCOL.md](PROTOCOL.md). Nulla di quanto segue è eseguito dal simulatore. Le scelte ancora da fare sono raccolte in fondo, in [Decisioni aperte](#decisioni-aperte).
 
@@ -18,7 +18,7 @@ Nel resto del protocollo un furto fa danni sulla carta, e il blocco del disposit
 
 **1. Telefono rubato e sbloccato.** Se i canali li può cambiare un dispositivo, il ladro sostituisce l'IBAN di Alice con il proprio. Dopo il blocco la modifica finisce "in sospeso", ma i pagamenti fatti nel frattempo dagli amici di Alice sono persi.
 
-**2. Telefono principale rubato al proprietario del gruppo.** Finché non viene bloccato può cambiare chi siede su un posto (§18). Il ladro si mette sul posto di chi è in credito, con canali suoi regolarmente firmati e magari con il nome della persona che ha scalzato, perché i nomi sono autodichiarati. L'impronta dei posti (§9.2) protegge il registro: dopo il blocco i pagamenti verso il ladro escono dai conti. Non protegge però il conto corrente di chi ha pagato.
+**2. Telefono principale rubato al proprietario del gruppo.** Finché non viene bloccato può cambiare chi siede su un posto, anche in silenzio, senza lasciare biforcazioni visibili nel registro (§18). Il ladro si mette sul posto di chi è in credito, con canali suoi regolarmente firmati e magari con il nome della persona che ha scalzato, perché i nomi sono autodichiarati. L'impronta dei posti (§9.2) protegge il registro: dopo il blocco i pagamenti verso il ladro escono dai conti. Non protegge però il conto corrente di chi ha pagato.
 
 La proposta risponde al primo attacco con una regola del protocollo (le 24 parole firmano i canali) e al secondo con regole dell'app (niente pulsante verso un posto che ha appena cambiato titolare).
 
@@ -64,9 +64,9 @@ La scheda viaggia dentro un evento del gruppo, di un tipo nuovo (per esempio `Pa
 
 **Quarantena.** L'evento segue le regole di ogni contenuto, quarantena compresa (§8). La firma della radice è un requisito in più, non un'eccezione: la scheda portata da un evento in sospeso non vale finché l'evento non viene rilasciato. Visto che i dispositivi onesti dell'utente pubblicano comunque la versione più recente, la prudenza non costa nulla.
 
-**Parte fissa e parte cancellabile.** `groupId`, `n`, l'impronta dell'elenco e la firma della radice stanno nella parte fissa, perché servono alla regola "vince il numero più alto". L'elenco dei canali sta nella parte cancellabile (§9.4) e si controlla contro l'impronta. Così, quando la cancellazione fisica sarà attiva, un IBAN vecchio si potrà eliminare davvero, e una versione cancellata continuerà a perdere contro quelle più recenti. Un evento con la parte cancellabile assente resta valido per l'ordine delle versioni ma non produce alcun pulsante.
+**Parte fissa e parte cancellabile.** `groupId`, `n`, l'impronta dell'elenco e la firma della radice stanno nella parte fissa, perché servono alla regola "vince il numero più alto". La firma della radice non può stare nella parte cancellabile: per E2 due copie dello stesso evento possono differire proprio lì, e una copia che ne fosse priva toglierebbe alla scheda la sua prova di autenticità. L'elenco dei canali sta nella parte cancellabile (§9.4) e si controlla contro l'impronta. Così, quando la cancellazione fisica sarà attiva, un IBAN vecchio si potrà eliminare davvero, e una versione cancellata continuerà a perdere contro quelle più recenti. Un evento con la parte cancellabile assente resta valido per l'ordine delle versioni ma non produce alcun pulsante.
 
-**Un dominio proprio.** Il tipo va messo in un dominio nuovo, `profilo`, insieme al futuro profilo con nome e foto (§18). Per E9, un tipo nuovo ammesso dal proprietario mette "da aggiornare" il suo dominio sui client vecchi, che smettono di scrivere in quel dominio. Se la scheda stesse nel dominio *spese*, una sua modifica futura impedirebbe a chi non aggiorna l'app di inserire spese. Con un dominio proprio, al peggio, un client vecchio smette di mostrare i pulsanti di pagamento. Il dominio va previsto **fin dalla prima versione dello schema**: oggi E9 conosce solo *chat*, *spese* e *servizio*, e un dominio che un client non conosce non ha un comportamento definito.
+**Un dominio proprio.** Il tipo va messo in un dominio nuovo, `profilo`, insieme al futuro profilo con nome e foto (§18). Per E9, un tipo nuovo ammesso dal proprietario mette "da aggiornare" il suo dominio sui client vecchi, che smettono di scrivere in quel dominio. Se la scheda stesse nel dominio *spese*, una sua modifica futura impedirebbe a chi non aggiorna l'app di inserire spese. Con un dominio proprio, al peggio, un client vecchio smette di mostrare i pulsanti di pagamento. Lo stesso vale per una versione futura dello schema della scheda, che per E9 un client vecchio tratta come opaca. Il dominio va previsto **fin dalla prima versione dello schema**: oggi E9 conosce solo *chat*, *spese* e *servizio*, e un dominio che un client non conosce non ha un comportamento definito.
 
 **Cosa vede il relay.** Nulla: la scheda viaggia cifrata nelle buste, come ogni contenuto. Per questo **non va messa nella catena d'identità**, che il relay conserva in chiaro (S0) e da cui chi gestisce il relay leggerebbe gli IBAN di tutti.
 
