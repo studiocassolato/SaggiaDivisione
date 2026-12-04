@@ -37,6 +37,8 @@ reviews/
   2026-12-03-protocol-v0.3-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
   2026-12-04-protocol-v0.4-adversarial-review.md  review avversaria della bozza 0.4
   2026-12-04-protocol-v0.4-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
+  2026-12-04-protocol-v0.4-red-team-review.md  seconda review della bozza 0.4 (red team)
+  2026-12-04-protocol-v0.4-red-team-review-decisioni.md  cosa è stato deciso su ogni punto, e perché
 ```
 
 - **[PROTOCOL.md](docs/PROTOCOL.md)** è la fonte delle regole. Se un altro documento dice una cosa diversa, ha ragione questo.
