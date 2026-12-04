@@ -272,3 +272,19 @@ Le partite hanno anche mostrato un caso in cui "con lacune note" è la risposta 
 
 - Una parte dei casi del terzo revisore riguarda controlli secondari, per esempio le ripubblicazioni prima della scadenza. Non hanno ancora un test dedicato.
 - Le partite a caso non fanno ancora rientrare chi è stato rimosso, e non cambiano il proprietario.
+
+## 12. Le review esterne della 0.7 e il dossier di audit
+
+Cinque fonti (due review di Fable, due di Grok, un dossier di audit) hanno esaminato la 0.7 con il relay finto. Ogni rilievo è stato riprodotto con un test sul codice di prima; le decisioni sono in [reviews/2026-12-04-protocol-v0.7-review-decisioni.md](../reviews/2026-12-04-protocol-v0.7-review-decisioni.md).
+
+Cosa è venuto fuori, in parole semplici:
+
+- **Un membro poteva far cadere il programma di tutti** mandando una sola busta con dentro un oggetto scritto male. Ora tutto ciò che non ha la forma di un evento si ignora all'ingresso.
+- **Un membro poteva impedire al proprietario di rimuoverlo**: un suo messaggio citava un evento inesistente, il gruppo restava "con lacune note" per sempre, e con lacune note il proprietario non firma decisioni. Ora contano solo le lacune che possono nascondere una decisione.
+- **Il blocco firmato da un ex membro non arrivava**: Bruno, rimosso, blocca il telefono che gli avevano rubato; il relay non lo conosceva più e la spesa da 900 del ladro restava nei conti. Ora il relay ricorda chi è stato nel gruppo.
+- **Chi subentra su un posto poteva annullare un pagamento ricevuto da chi c'era prima**: Carla perdeva 500. Ora conferme e annullamenti valgono solo per la persona scritta nell'impronta.
+- **Una voce "in sospeso" che non sarebbe mai stata valida** poteva unire due pagamenti; dopo l'Accept il saldo raddoppiava. Ora i controlli definitivi vengono prima.
+- **Trasporto**: un disturbatore poteva tenere ferma per ore la casella di un telefono nuovo; uno storico più grande della quota non arrivava mai; nove testi mancanti facevano rispedire 120 buste a ogni giro. Tutti corretti.
+- Il **controllo indipendente dei conti** ora verifica anche, dagli eventi grezzi, che ogni pagamento che conta abbia il sì di chi riceve.
+
+Tutti i test: 290, verdi.
