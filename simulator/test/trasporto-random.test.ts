@@ -12,6 +12,7 @@ import fc from 'fast-check';
 import { expect, test } from 'vitest';
 import type { Ev, Hash } from '../src/core/types.js';
 import { Phone } from '../src/sim/client.js';
+import { evaluate } from '../src/core/evaluate.js';
 import { DAY, MIN, SEC, type Envelope, type Session, type VirtualRelay } from '../src/sim/relay.js';
 import { giro, ownChain, rete } from './rete.js';
 
@@ -136,23 +137,29 @@ async function play(dueRelay: boolean, ops: { k: number; a: number; b: number }[
     expect([...users].sort()).toEqual([...sa.currentMembers].sort());
     const all = new Set<string>();
     for (const p of live) for (const e of p.d.store.values()) if (e.h.groupId === t.g) all.add(e.id);
+    // un evento che resta "mancano dati" su tutti i telefoni che lo hanno (gli manca un evento rimasto solo su un
+    // telefono bloccato) non viaggia: nessuno lo inoltra, perché non si potrà mai valutare. Non conta tra quelli da avere.
+    const stuck = new Set([...all].filter((id) => live.every((p) => !p.d.store.has(id) || p.st(t.g).events.get(id)?.status === 'pending')));
+    for (const id of stuck) all.delete(id);
     // eventi rimasti SOLO sui telefoni di chi è uscito o è stato bloccato: non possono più tornare (il relay non li fa scrivere).
     // In quel caso l'unico stato onesto è "con lacune note", e deve dirlo ogni telefono.
     const out = phones.filter((p) => !live.includes(p));
     const lost = new Set<string>();
     for (const p of out) for (const e of p.d.store.values()) if (e.h.groupId === t.g && !all.has(e.id)) lost.add(e.id);
     for (const p of live) {
-      const mine = [...p.d.store.values()].filter((e) => e.h.groupId === t.g);
+      const mine = [...p.d.store.values()].filter((e) => e.h.groupId === t.g && !stuck.has(e.id));
       if (mine.length !== all.size) throw new Error(`${p.d.name} ha ${mine.length} eventi su ${all.size}`);
       if (mine.some((e) => e.h.erasableHash !== undefined && e.erasable === undefined)) throw new Error(`${p.d.name} ha un testo mancante`);
       if (p.noSign.size) throw new Error(`${p.d.name} ha smesso di firmare per un falso allarme`);
       const n = users.size - 1;
       const allineato = n === 1 ? 'allineato a una sola fonte' : `allineato a ${n} fonti`;
-      const atteso = lost.size && p.st(t.g).knownGaps.length ? 'con lacune note' : allineato;
+      const atteso = (lost.size || stuck.size) && p.st(t.g).knownGaps.length ? 'con lacune note' : allineato;
       if (p.historyStatus(t.g) !== atteso) throw new Error(`${p.d.name}: stato "${p.historyStatus(t.g)}" invece di "${atteso}"`);
       for (const e of mine) if (e.h.signer.kind === 'device' && e.h.signer.deviceId === p.me && !p.delivery(t.g, e.id).deliveredToAll) throw new Error(`${p.d.name}: un suo evento non risulta consegnato a tutti`);
     }
-    if (new Set(live.map((p) => p.st(t.g).canonical())).size !== 1) throw new Error('stati diversi a rete calma');
+    // stesso stato a parità di eventi valutabili (gli eventi bloccati per sempre restano solo su chi li aveva)
+    const same = (p: Phone) => evaluate([...p.d.store.values()].filter((e) => e.h.groupId !== t.g || !stuck.has(e.id)), t.g).canonical();
+    if (new Set(live.map(same)).size !== 1) throw new Error('stati diversi a rete calma');
     for (const r of relays) {
       expect(r.list(t.g)?.users.slice().sort(), `lista su ${r.id}`).toEqual([...users].sort());
       for (const p of phones) {
@@ -170,5 +177,12 @@ async function play(dueRelay: boolean, ops: { k: number; a: number; b: number }[
 }
 
 test('rete a caso con membri che cambiano, due relay e un relay che trattiene, torna indietro e perde tutto: nessuna perdita, nessuna consegna dichiarata a vuoto, nessuna busta per chi non doveva', async () => {
-  await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: runs, seed, endOnFailure: !!process.env.NO_SHRINK });
+  await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: runs, seed, path: process.env.FUZZ_PATH, endOnFailure: !!process.env.NO_SHRINK });
 }, 3_600_000);
+
+// Partita 149 della prova lunga di Nicola (2000 partite, 4 dicembre 2026): Bruno blocca il secondo telefono, che aveva
+// un messaggio mai arrivato a nessuno; il messaggio dopo, che tutti gli altri hanno, resta "mancano dati" per sempre e
+// nessuno lo inoltra a Dario, entrato più tardi. È giusto così: non si potrà mai valutare. Il controllo finale ora lo sa.
+test('partita fissa: evento di un telefono bloccato che resta in attesa per sempre (seed 20261204, path 148)', async () => {
+  await fc.assert(fc.asyncProperty(fc.boolean(), fc.array(op, { minLength: 5, maxLength: 60, size: 'max' }), play), { numRuns: 1, seed: 20261204, path: '148', endOnFailure: true });
+}, 120_000);

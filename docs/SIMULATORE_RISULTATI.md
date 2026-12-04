@@ -287,4 +287,6 @@ Cosa è venuto fuori, in parole semplici:
 - **Trasporto**: un disturbatore poteva tenere ferma per ore la casella di un telefono nuovo; uno storico più grande della quota non arrivava mai; nove testi mancanti facevano rispedire 120 buste a ogni giro. Tutti corretti.
 - Il **controllo indipendente dei conti** ora verifica anche, dagli eventi grezzi, che ogni pagamento che conta abbia il sì di chi riceve.
 
-Tutti i test: 290, verdi.
+Tutti i test: 291, verdi.
+
+**Prova lunga sul PC di Nicola (2000 partite sulla rete).** Alla partita 149 un controllo è fallito: "Dario ha 19 eventi su 20". Non era un difetto del protocollo ma del controllo finale. Bruno blocca il suo secondo telefono, che aveva scritto un messaggio mai arrivato a nessuno; il messaggio successivo dello stesso telefono, che gli altri hanno, resta "mancano dati" per sempre, e nessuno lo inoltra a Dario, entrato dopo. È il comportamento giusto: un evento che non si potrà mai valutare non serve a nessuno, e rispedirlo farebbe partire buste all'infinito. Ora il controllo lo sa, e la partita è diventata un test fisso.
