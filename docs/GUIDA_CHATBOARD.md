@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.4 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). **Le regole non sono ancora verificate** con test automatici.
+> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.5 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). **Le regole non sono ancora verificate** con test automatici.
 
 ## L'idea in una frase
 
@@ -52,7 +52,7 @@ sequenceDiagram
 2. **Spedisci.** Appena c'è rete, il dispositivo manda al relay una busta chiusa che contiene l'evento.
 3. **Il relay conserva.** Tiene la busta fino a una scadenza, di norma 90 giorni. Non la apre.
 4. **Gli altri scaricano.** Ogni dispositivo ricorda fin dove ha letto e chiede "tutto quello che viene dopo". Per questo il telefono e il computer di Bob ricevono in momenti diversi senza perdersi nulla.
-5. **Ognuno controlla.** Chi riceve verifica la firma e che l'autore faccia parte della board. Una riga con la firma sbagliata viene scartata. Una riga a cui manca qualche riga precedente resta "in attesa" finché non arriva il resto.
+5. **Ognuno controlla.** Chi riceve verifica la firma e che l'autore faccia parte della board. Una riga con la firma sbagliata viene scartata: è l'unico caso in cui una riga si butta. Una riga a cui manca qualche riga precedente resta "in attesa" finché non arriva il resto.
 
 ### La busta chiusa
 
@@ -80,20 +80,17 @@ L'orologio del telefono **non** decide chi vince: un orologio si può sbagliare 
 
 ## Eliminare un messaggio
 
-Eliminare vuol dire due cose distinte, che l'app fa insieme.
-
-1. **Eliminazione "logica".** Una riga che dice "ritirato". Da quel momento tutti vedono "messaggio eliminato".
-2. **Cancellazione fisica del testo.** Una seconda riga chiede a ogni dispositivo di distruggere davvero il testo. Avviene dopo un periodo di grazia di 7 giorni.
-
-Com'è possibile cancellare il testo senza rovinare il quaderno? Ogni riga è fatta di due pezzi: un'**etichetta** firmata (chi l'ha scritta, a quali righe si collega) e il **testo**. Tutto ciò che serve a tenere in ordine il quaderno sta nell'etichetta. Il testo si può strappare via: l'etichetta resta, e un telefono nuovo che ricostruisce tutto da capo arriva allo stesso risultato degli altri.
+L'eliminazione è una riga che dice "ritirato". Da quel momento tutti vedono "messaggio eliminato" al posto del testo.
 
 Tre cose da sapere, in tutta onestà:
 
 - **Chi ha già letto il messaggio lo ha già letto.** Nessun sistema può cancellarlo dalla memoria o da uno screenshot.
-- **La cancellazione fisica avviene sui dispositivi che collaborano**, cioè su quelli che usano l'app normale. Nessuno può costringere un telefono manomesso, o il backup di un'altra persona, a distruggere una copia.
-- **Sul relay** la rimozione avviene al meglio possibile, e in ogni caso alla scadenza della busta.
+- **Nella prima versione il testo viene nascosto, non distrutto.** Resta nella memoria dei dispositivi, anche se l'app non lo mostra più.
+- **Un'eliminazione è definitiva.** Una modifica arrivata dopo non fa ricomparire il messaggio.
+- **I messaggi sono legati alla tua identità.** Se perdi telefono e 24 parole e rientri con un'identità nuova, i tuoi vecchi messaggi restano, ma non puoi più modificarli né eliminarli.
+- **La distruzione vera del testo è già prevista, ma arriverà dopo.** Ogni riga è fatta di tre pezzi: un'**etichetta** firmata (chi l'ha scritta, a quali righe si collega), una **parte fissa** con i dati che servono alle regole (per esempio gli importi di una spesa) e il **testo** libero. Tutto ciò che serve a tenere in ordine il quaderno sta nell'etichetta, quindi il testo si potrà strappare via senza rovinare nulla.
 
-Il periodo di grazia esiste per un motivo: se un telefono rubato chiede di cancellare tutti i tuoi messaggi, hai una settimana per bloccarlo, e le sue richieste restano senza effetto. Se una cancellazione è già stata eseguita quando arriva il blocco, quel testo non torna da solo: l'app lo segnala come "cancellazione contestata" e lo riprende da un altro dispositivo, se uno lo ha ancora.
+Perché non subito? Perché distruggere non si può disfare. Se un telefono rubato chiedesse di distruggere tutti i tuoi messaggi e tu lo bloccassi una settimana dopo, quei testi sarebbero già spariti da tutti i dispositivi. Prima di accendere questa funzione vogliamo aver provato con test automatici che i blocchi e i backup si comportino bene.
 
 ## Sapere se è arrivato
 
@@ -102,19 +99,24 @@ Ogni dispositivo pubblica ogni tanto un piccolo riepilogo: "ho tutto fino a qui"
 | Stato | Cosa vuol dire |
 | --- | --- |
 | **Salvato qui** | È solo su questo dispositivo. Se lo perdi adesso, il messaggio è perso |
-| **Replicato** | Lo ha anche il dispositivo di un'altra persona. Da qui in poi sopravvive alla perdita del tuo |
-| **Consegnato a tutti** | Lo hanno tutti i dispositivi attivi del gruppo. Quelli spenti da più di 90 giorni sono elencati a parte come "non raggiunti" |
+| **Replicato** | Lo ha, testo compreso, anche il dispositivo di un'altra persona. Da qui in poi sopravvive alla perdita del tuo |
+| **Distribuzione** | Un conteggio, per esempio "3 su 5": tre dispositivi lo hanno, uno è acceso ma non l'ha ancora preso, uno è spento da più di 90 giorni |
 
-Nessuno dei tre vuol dire che una persona l'ha letto.
+L'app scrive "consegnato a tutti" solo quando lo hanno davvero tutti, e sono almeno uno. Se nessuno ha ancora dato notizie non lo scrive: il silenzio non è una conferma. Il conteggio può anche scendere, per esempio quando qualcuno aggiunge un telefono nuovo che deve ancora ricevere tutto.
+
+Nessuno di questi stati vuol dire che una persona l'ha letto.
 
 Con gli stessi riepiloghi l'app si accorge se a qualcuno manca qualcosa. In quel caso chi ha la riga mancante la rispedisce. Vale anche dopo la scadenza sul relay: se il computer di Bob resta spento quattro mesi, al rientro riceve ciò che manca dal telefono di Bob o da un altro membro.
 
 ## Un dispositivo nuovo e lo storico
 
-Un telefono appena abbinato non ha nulla. Lascia una richiesta sul relay e, appena si collega, gliela soddisfa un altro tuo dispositivo oppure un altro membro. Non serve essere online nello stesso momento. Il relay da solo non basta: tiene solo le buste recenti.
+Un telefono appena aggiunto non ha nulla. Lascia sul relay una richiesta: il suo riepilogo, che dice "non ho ancora niente". La richiesta resta lì per giorni. Il primo dispositivo del gruppo che si collega la vede e gli spedisce le righe mancanti in una casella riservata a lui, chiuse in buste che solo lui può aprire. Non serve essere online nello stesso momento.
 
-Il nuovo dispositivo confronta ciò che ha ricevuto con i riepiloghi degli altri. **Non può mai essere sicuro al cento per cento di avere tutto**: due persone potrebbero avere entrambe la stessa pagina mancante. Per questo l'app non scrive mai "storico completo", ma una di queste tre cose:
+Il relay da solo non basta, per due motivi: tiene solo le buste recenti, e quelle buste erano state chiuse per i dispositivi che esistevano allora, non per quello nuovo.
 
+Il nuovo dispositivo confronta ciò che ha ricevuto con i riepiloghi degli altri. **Non può mai essere sicuro al cento per cento di avere tutto**: due persone potrebbero avere entrambe la stessa pagina mancante. Per questo l'app non scrive mai "storico completo", ma una di queste quattro cose:
+
+- **non verificabile:** non ho ancora potuto confrontarmi con nessuno;
 - **ci sono lacune note:** so che manca qualcosa e lo sto chiedendo;
 - **allineato a una sola fonte:** non mi risulta manchi nulla, ma ho potuto confrontarmi con una sola altra persona (è sempre così nei gruppi di due);
 - **allineato a più fonti:** non mi risulta manchi nulla, e ho confrontato con due o più persone.
@@ -125,7 +127,7 @@ Se una riga valida salta fuori più tardi, viene semplicemente aggiunta.
 
 Ogni board ha un **proprietario** che fa entrare e uscire le persone. La possibilità di nominare un vice arriverà dopo la prima versione.
 
-Per entrare: ricevi un invito da un membro, la tua app lascia sul relay una richiesta d'ingresso, il proprietario la approva, e da quel momento ricevi i messaggi nuovi e lo storico. Non serve essere online insieme al proprietario.
+Per entrare: ricevi un invito da un membro, la tua app lascia sul relay una richiesta d'ingresso, il proprietario la approva dopo aver controllato che il codice breve mostrato dalla sua app sia lo stesso che leggi tu sul tuo schermo (un invito può essere intercettato: il codice serve a non far entrare la persona sbagliata), e da quel momento ricevi i messaggi nuovi e lo storico. Non serve essere online insieme al proprietario.
 
 Quando una persona esce, restano validi i suoi messaggi che un altro membro aveva già ricevuto prima dell'uscita e a cui aveva fatto seguire qualcosa di suo (è questo che li "testimonia"). Gli altri finiscono "in sospeso" finché un membro non li conferma.
 
@@ -139,6 +141,9 @@ Quando una persona esce, restano validi i suoi messaggi che un altro membro avev
 | Qualcuno altera un messaggio in transito | La firma non torna più: scartato |
 | Il relay perde tutto | I dispositivi hanno le loro copie e ripubblicano |
 | Un telefono difettoso o manomesso scrive due righe diverse con lo stesso numero | Si tengono entrambe, il dispositivo viene segnalato, e i riepiloghi permettono a tutti di accorgersi di chi ha quale delle due |
+| Il proprietario abilita nel gruppo un tipo di riga nuovo, e qualcuno lo usa prima che tu abbia aggiornato l'app | La tua app conserva la riga, ti avvisa che la chat potrebbe essere incompleta e ti chiede di aggiornare. Finché non aggiorni puoi leggere ma non scrivere in quella chat |
+| Qualcuno scrive un tipo di riga che il proprietario non ha abilitato | Non succede nulla: la riga resta lì senza effetti e nessuno viene messo in pausa. Solo il proprietario può introdurre novità nel gruppo |
+| Blocchi un tuo telefono rubato, e un amico aveva risposto a un messaggio scritto dal ladro | Il messaggio del ladro finisce in sospeso. La risposta del tuo amico resta valida: chi cita non paga per ciò che ha citato |
 | Tutti i dispositivi di tutti vanno persi | Lo storico è perso, salvo che qualcuno abbia un file di backup. Per questo conviene un backup o un dispositivo sempre acceso |
 
 ## Le scelte fatte, e perché
@@ -154,4 +159,4 @@ Quando una persona esce, restano validi i suoi messaggi che un altro membro avev
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.4, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

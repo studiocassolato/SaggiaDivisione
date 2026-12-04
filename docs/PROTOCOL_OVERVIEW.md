@@ -1,6 +1,6 @@
 # SaggiaDivisione — Il protocollo in breve
 
-*Overview tecnica · bozza 0.4 · 3 dicembre 2026*
+*Overview tecnica · bozza 0.5 · 4 dicembre 2026*
 
 ## Un sistema distribuito, senza un server centrale obbligatorio
 
@@ -22,9 +22,9 @@ Tre principi guidano ogni scelta, in quest'ordine: **semplice**, **sicuro**, **n
 
 L'identità è una chiave radice, ricavata da una frase di 24 parole che resta su carta. Ogni dispositivo ha chiavi proprie e compare in un elenco firmato dalla radice. Il massimo è quattro dispositivi attivi per persona.
 
-**Solo le 24 parole aggiungono o bloccano un dispositivo.** Nessun dispositivo ha potere sugli altri: un telefono rubato non può aggiungerne uno suo né chiudere fuori i tuoi. È la semplificazione più grande della 0.4, e ha un prezzo: per queste due operazioni serve il foglio.
+**Solo le 24 parole aggiungono o bloccano un dispositivo.** Nessun dispositivo ha potere sugli altri: un telefono rubato non può aggiungerne uno suo né chiudere fuori i tuoi. Ha un prezzo: per queste due operazioni serve il foglio.
 
-Il blocco è definitivo. Vale subito dove viene firmato e sugli altri dispositivi appena lo ricevono. Dichiara fin dove le voci di quel dispositivo sono buone; ciò che viene dopo finisce "in sospeso". Un'app reinstallata o un database ripristinato si presentano sempre come un dispositivo nuovo.
+Il blocco è definitivo. Vale subito dove viene firmato e sugli altri dispositivi appena lo ricevono. Dichiara fin dove le voci di quel dispositivo sono buone; ciò che viene dopo finisce "in sospeso", senza alcuna conseguenza per chi nel frattempo le aveva citate. C'è un limite che nessun sistema di questo tipo può togliere: finché gli altri non ricevono il blocco continuano a mandare i contenuti anche al dispositivo rubato, e ciò che il ladro ha già letto resta letto. Un'app reinstallata o un database ripristinato si presentano sempre come un dispositivo nuovo.
 
 ## Ritrovare tutto con le 24 parole
 
@@ -38,7 +38,9 @@ Il recupero ha tre gradini, tenuti distinti:
 
 Ogni operazione è un evento immutabile e firmato. Per correggere un messaggio o una spesa si aggiunge un evento nuovo. Ogni evento cita il precedente dello stesso dispositivo e gli eventi che l'autore conosceva; l'identificativo è l'impronta del contenuto. Non si usano orologi per decidere.
 
-Tutto ciò che serve a ricostruire la struttura sta nell'intestazione firmata. I testi liberi (messaggi, note) stanno in una parte separata, che si può cancellare davvero senza rompere nulla.
+Tutto ciò che serve a ricostruire la struttura sta nell'intestazione firmata. I testi liberi (messaggi, note) stanno in una parte separata, pensata per poter essere cancellata davvero senza rompere nulla. Nella prima versione però "eliminare" nasconde soltanto: la cancellazione fisica è rimandata, perché non si può disfare.
+
+Di ogni evento si tengono distinte sei domande: è autentico, è completo, chi firma ne aveva titolo, può avere effetti, entra nei conti, chi ce l'ha. Un evento autentico e completo non esce mai dal registro: può perdere gli effetti, non il posto.
 
 Ogni replica ricalcola lo stato da zero, a strati: quali dispositivi esistono, cosa ha deciso il proprietario, chi è membro, e infine i contenuti. Stesso insieme di eventi, stesso risultato su ogni dispositivo.
 
@@ -54,15 +56,15 @@ Quando un dispositivo viene bloccato o una persona esce dal gruppo, resta sempre
 
 Il contenuto viaggia in una **busta**: l'evento è cifrato con una chiave usata una sola volta, e una copia di quella chiave è sigillata per ciascun dispositivo attivo del gruppo. Non ci sono chiavi di gruppo da gestire.
 
-Il relay conserva le buste fino a una scadenza (di norma 90 giorni). Ogni dispositivo pubblica un riepilogo di ciò che possiede. Con i riepiloghi l'app distingue tre stati di ogni voce: **salvata qui**, **replicata** (ce l'ha il dispositivo di un'altra persona), **consegnata a tutti** i dispositivi attivi. Nessuno dei tre vuol dire "letta". Chi resta offline oltre la scadenza riceve ciò che manca dagli altri membri, non dal relay.
+Il relay conserva le buste fino a una scadenza (di norma 90 giorni). Ogni dispositivo pubblica un riepilogo di ciò che possiede. Con i riepiloghi l'app mostra tre cose di ogni voce: **salvata qui**, **replicata** (ce l'ha per intero il dispositivo di un'altra persona), e un **conteggio** di quanti dispositivi l'hanno ricevuta, quanti sono in attesa e quanti sono inattivi. Nessuna vuol dire "letta". Chi resta offline oltre la scadenza riceve ciò che manca dagli altri membri, non dal relay.
 
-Un dispositivo nuovo riceve lo storico dagli altri membri. Non può mai essere certo che sia completo: l'app dice se ci sono lacune note e con quante fonti ha potuto confrontarsi.
+Un dispositivo nuovo lascia sul relay una richiesta di storico, che resta lì finché un altro dispositivo del gruppo si collega e risponde. Non può mai essere certo che lo storico sia completo: l'app dice se ci sono lacune note e con quante fonti ha potuto confrontarsi, anche quando sono zero.
 
 Il relay sa chi fa parte di quale gruppo, perché controlla gli accessi. Non vede testi, importi né saldi.
 
 ## Spese
 
-Importi interi nell'unità minima della valuta, quote esplicite, saldo calcolato e mai salvato. Due correzioni concorrenti rendono la spesa "in conflitto": vale l'ultima versione comune finché qualcuno non sceglie, con una regola unica che dà lo stesso risultato su ogni dispositivo. Un pagamento dichiarato da chi paga conta solo dopo la conferma di chi riceve; se lo registrano tutti e due, chi riceve dice se è lo stesso pagamento, così conta una volta sola.
+Importi interi nell'unità minima della valuta, quote esplicite, saldo calcolato e mai salvato. Due correzioni concorrenti rendono la spesa "in conflitto": vale l'ultima versione comune finché qualcuno non sceglie, con una regola unica che dà lo stesso risultato su ogni dispositivo. Un pagamento dichiarato da chi paga conta solo dopo la conferma di chi riceve; se lo registrano tutti e due, chi riceve dice se è lo stesso pagamento, così conta una volta sola. I possibili doppioni vengono segnalati, mai fusi in automatico.
 
 ## Tecnologia
 
@@ -70,8 +72,8 @@ Client in TypeScript, React e Capacitor, con SQLite e libsodium. Il nucleo delle
 
 ## A che punto siamo
 
-**Niente di tutto questo è verificato.** La 0.3 era passata per una review e otto giri di attacco su carta. Una review esterna indipendente ha poi trovato sei problemi critici e tredici minori; la 0.4 li affronta tutti, e nel farlo cambia o aggiunge regole che nessuno ha ancora provato a rompere. La parte sui dispositivi, che cedeva a ogni giro, è stata semplificata togliendo regole invece di correggerle ancora.
+**Niente di tutto questo è verificato.** Il protocollo è passato per più review esterne, tutte fatte leggendo i documenti. Quella sulla 0.3 ha portato alla 0.4, che ha semplificato la parte sui dispositivi togliendo regole. Quelle sulla 0.4 hanno portato alla 0.5, che non riscrive nulla: corregge punti precisi e rimanda due funzioni (la cancellazione fisica e l'annullamento di un ricollegamento) perché complicavano più di quanto servissero.
 
 Il passo successivo non è altra carta ma un **simulatore**: il nucleo delle regole eseguito su migliaia di storie casuali, con un avversario che nasconde ciò che sa, si contraddice e pubblica in ritardo, più un catalogo di casi che cresce a ogni difetto trovato. Viene prima della chatboard. Prima di gestire soldi veri serve anche un audit crittografico indipendente.
 
-La specifica è in [PROTOCOL.md](PROTOCOL.md); le decisioni prese sulla review sono in [reviews/](../reviews/2026-12-03-protocol-v0.3-review-decisioni.md). Le spiegazioni senza gergo sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md), [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md) e [GUIDA_SPESE.md](GUIDA_SPESE.md).
+La specifica è in [PROTOCOL.md](PROTOCOL.md); le review e le decisioni prese su ciascuna sono in [reviews/](../reviews/). Le spiegazioni senza gergo sono in [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md), [GUIDA_CHATBOARD.md](GUIDA_CHATBOARD.md) e [GUIDA_SPESE.md](GUIDA_SPESE.md).

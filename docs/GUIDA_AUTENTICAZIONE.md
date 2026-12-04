@@ -2,7 +2,7 @@
 
 *Guida introduttiva · 3 dicembre 2026*
 
-> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.4 descrive in modo tecnico (§5, §10, §12, §13). **Le regole non sono ancora verificate**: sono state riviste dopo una review esterna e vanno provate con test automatici prima di qualunque uso reale.
+> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.5 descrive in modo tecnico (§5, §10, §12, §13). **Le regole non sono ancora verificate**: sono state riviste dopo una review esterna e vanno provate con test automatici prima di qualunque uso reale.
 
 ## L'idea in una frase
 
@@ -56,7 +56,7 @@ Ci sono due strade. In tutte e due servono le 24 parole.
 3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale. Serve a evitare che qualcuno ti faccia approvare un dispositivo suo.
 4. Digiti le 24 parole sul telefono. Il telefono firma la riga per il dispositivo nuovo e cancella la chiave maestra.
 
-Puoi avere al massimo quattro dispositivi attivi. Ognuno occupa un "posto" numerato da 1 a 4: per aggiungerne un quinto devi prima bloccarne uno.
+Puoi avere al massimo quattro dispositivi attivi. Ognuno occupa un "posto" numerato da 1 a 4: per aggiungerne un quinto devi prima bloccarne uno. Se per errore ne metti due nello stesso posto, nessuno dei due riesce più a collegarsi al server finché non ne blocchi uno; quello che avevano già scritto resta valido.
 
 Quando aggiungi un dispositivo scegli anche se è **principale** o **semplice**. La differenza riguarda solo i gruppi che hai creato tu: da un dispositivo principale puoi far entrare e uscire le persone, da uno semplice no. Nessuno dei due può toccare gli altri tuoi dispositivi.
 
@@ -84,7 +84,7 @@ Il numero casuale è diverso ogni volta. Chi intercetta la risposta non può riu
 Il collegamento serve solo a ricevere e spedire. La sicurezza vera sta altrove: **ogni messaggio e ogni spesa portano la firma del dispositivo che li ha creati**. Chi li riceve controlla da solo due cose:
 
 1. la firma è autentica;
-2. quel dispositivo compare nel registro del suo proprietario e non è bloccato.
+2. quel dispositivo compare nel registro del suo proprietario e non è bloccato. Se è stato bloccato, valgono solo le righe che il titolare ha dichiarato buone al momento del blocco; le altre restano visibili, "in sospeso", finché lui non le conferma.
 
 Quindi un relay disonesto può ritardare o non consegnare, ma non può inventare un messaggio a tuo nome né modificarne uno.
 
@@ -126,7 +126,8 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 - **può** scrivere voci nuove a tuo nome, finché non lo blocchi. Dopo il blocco quelle voci finiscono "in sospeso";
 - **non può** cambiare le voci già firmate, tue o di altri: la firma non tornerebbe più;
 - **non può** aggiungere un dispositivo suo né bloccare i tuoi: per quello servono le 24 parole;
-- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo, con le 24 parole annulli quelle mosse.
+- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo il blocco quelle mosse perdono effetto, mentre ciò che i tuoi dispositivi onesti avevano deciso nel frattempo resta in piedi. Se hai dovuto bloccare in fretta proprio il telefono con cui amministravi il gruppo, senza poter indicare fin dove le sue righe erano buone, membri e contenuti restano "in sospeso" (visibili, non persi) finché con le 24 parole non indichi, con un secondo blocco, fin dove le righe di quel telefono erano buone;
+- **può leggere** tutto quello che arriva al telefono finché gli altri non ricevono il blocco. Questo è un limite che nessun sistema senza server centrale può togliere: gli altri telefoni, finché non sanno del blocco, continuano a spedire anche a quello rubato. Il blocco ferma ciò che viene dopo e toglie valore a ciò che il ladro ha scritto, ma non può fargli dimenticare ciò che ha già letto.
 
 ## Cosa vede il relay
 
@@ -144,16 +145,17 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
 | La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
 | Il relay conosce i membri dei gruppi | Molto più semplice | Chi gestisce il relay sa chi parla con chi, non cosa dice |
+| L'elenco che il relay usa per far entrare le persone è solo un "permesso di consegna" | Chi è davvero membro lo decide il registro che ogni telefono controlla da sé: un relay disonesto non può far diventare membro nessuno | Se l'elenco del relay resta indietro, qualcuno può non riuscire a collegarsi finché il proprietario non lo aggiorna |
 | Elenco dei gruppi cifrato sui relay | Con le sole 24 parole ritrovi anche i gruppi, non solo l'identità | Serve raggiungere almeno un relay che ne abbia una copia |
 
 ## Rischi che restano
 
 - Chi mette le mani sulle 24 parole diventa te. Vanno custodite come un documento.
 - Le 24 parole vanno digitate solo su un dispositivo di cui ti fidi. Mai in un browser o su un computer condiviso: per quelli c'è la strada B.
-- Un ladro con il telefono sbloccato può scrivere a tuo nome finché non lo blocchi (vedi sopra).
+- Un ladro con il telefono sbloccato può scrivere a tuo nome e leggere ciò che arriva finché non lo blocchi (vedi sopra).
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
 - Queste regole sono nuove e non sono ancora state messe alla prova.
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.4, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
