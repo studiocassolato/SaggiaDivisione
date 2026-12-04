@@ -97,6 +97,9 @@ export class User {
     if (!o.detached) on.add(ev);
     return ev;
   }
+  /** firma grezza con la radice (oggetti di trasporto: liste d'accesso, challenge) */
+  rootSignRaw(msg: string): string { return sign(this.root.secret, msg); }
+  get rootPub(): string { return this.root.pub; }
   acceptControl(on: Replica, g: string, target: Hash) { return this.rootSign(on, g, 'registry', 'AcceptControl', {}, [target]); }
   annul(on: Replica, g: string, target: Hash) { return this.rootSign(on, g, 'registry', 'Annul', {}, [target]); }
   rootAccept(on: Replica, g: string, target: Hash, upTo = false) { return this.rootSign(on, g, 'members', 'Accept', upTo ? { mode: 'upTo' } : {}, [target], { domain: 'service' }); }
@@ -109,6 +112,9 @@ export class Device extends Replica {
     super();
     this.deviceId = addDeviceEvent.id;
   }
+
+  /** firma grezza con la chiave del dispositivo (oggetti di trasporto: buste, checkpoint, liste, inviti) */
+  signRaw(msg: string): string { return sign(this.secret, msg); }
 
   /** Firma grezza: un client onesto usa i valori predefiniti; un avversario li forza. */
   sign(groupId: string, family: Family, type: string, payload: any, refs: Hash[] = [], o: SignOpts & { domain?: Domain } = {}): Ev {

@@ -407,6 +407,9 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     acceptedMemo.set(dev, acc);
     return acc;
   };
+  // una frontiera che indica un evento che non possiedo è una lacuna da dichiarare subito,
+  // anche se di quel dispositivo non ho (ancora) nessun altro evento
+  for (const d of ident.devices.values()) if (d.blocks.length) acceptedSet(d.deviceId);
   /** vero se l'evento è di un dispositivo bloccato, fuori dall'insieme accettato */
   const blockedOut = (e: Ev): boolean => {
     if (e === cg) return false;

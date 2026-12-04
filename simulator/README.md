@@ -1,6 +1,6 @@
 # Simulatore del protocollo
 
-Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.7. Niente rete vera, niente grafica: tutto gira in memoria.
+Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro, e un relay che può anche comportarsi male) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.7. Niente rete vera, niente grafica: tutto gira in memoria.
 
 Cosa ha trovato, e cosa è cambiato nel protocollo di conseguenza: [docs/SIMULATORE_RISULTATI.md](../docs/SIMULATORE_RISULTATI.md).
 
@@ -11,8 +11,9 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo (circa 40 secondi)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (poco più di un minuto)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
+npm run fuzz:rete # 2.000 partite sulla rete con un relay che si comporta male (circa 25 minuti)
 npm run typecheck
 ```
 
@@ -34,7 +35,16 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `test/review-06.test.ts` | I controesempi delle due review esterne della 0.6, uno per rilievo |
 | `test/conti.test.ts` | Prova del nove del controllo dei conti: si truccano apposta i saldi e il controllo deve accorgersene |
 | `test/malformati.test.ts` | Eventi storti (campi sbagliati, schemi sconosciuti, copie alterate) firmati da membri, estranei e telefoni senza poteri |
-| `test/da-fare.test.ts` | Gli scenari del catalogo non ancora coperti |
+| `src/sim/relay.ts` | **Il relay finto** con il tempo simulato: identità, lista d'accesso, buste con scadenza, riepiloghi, caselle, sala d'attesa, elenco dei gruppi. Si può farlo comportare male: trattenere buste, svuotare caselle, tornare a uno stato vecchio, perdere tutto |
+| `src/sim/client.ts` | **Il telefono in rete**: cosa fa un'app onesta con il relay (pubblica, legge, tiene gli stati di consegna, aiuta chi è indietro, controlla la lista, invita, recupera con le 24 parole) |
+| `src/sim/keystore.ts` | Il telefono che si spegne a metà di una firma o a cui viene ripristinato un database vecchio (I9) |
+| `src/sim/riporto.ts` | Proprietario perso: riporto dei saldi in un gruppo nuovo e controllo incrociato (§13.2) |
+| `test/trasporto-consegne.test.ts` | Buste scadute, riepiloghi, "replicato" e "consegnato a tutti", caselle |
+| `test/trasporto-accesso.test.ts` | Inviti e sala d'attesa, lista d'accesso (anche con un telefono rubato o un relay tornato indietro), cambio di relay |
+| `test/trasporto-recupero.test.ts` | Recupero con le 24 parole, storico per un telefono nuovo, recupero quando mancano informazioni, proprietario perso |
+| `test/trasporto-crash.test.ts` | Spegnimenti tra i tre passi della firma, database ripristinato, due firme insieme |
+| `test/trasporto-random.test.ts` | Partite a caso sulla rete con un relay che trattiene, torna indietro e perde tutto |
+| `test/rete.ts` | Il gruppo standard messo in rete: tutti entrano con un invito, niente copie "magiche" tra telefoni |
 
 ## Le regole d'oro
 
@@ -52,9 +62,11 @@ Dopo ogni partita:
 
 Le regole d'oro non controllano che i soldi vadano alla persona giusta: quello lo provano gli scenari fissi di `attacco-conseguenze.test.ts`.
 
+Nelle partite sulla rete (`trasporto-random.test.ts`) si controlla altro. In ogni momento: nessun telefono dichiara "consegnato a tutti" o "replicato" se non è vero, e nessuno smette di ripubblicare un evento che ha solo lui. A rete calma, dopo qualunque guasto del relay: tutti hanno gli stessi eventi e lo stesso stato, nessun testo manca, nessuno ha smesso di firmare per un falso allarme, e la lista d'accesso è quella del registro. Questi controlli sono stati provati rompendo apposta il programma in tre punti: se ne accorgono.
+
 ## Cosa NON è (ancora)
 
 - **La crittografia è finta.** Firme e hash sono sostituiti da una versione semplificata e ripetibile (`src/core/crypto.ts`). Il simulatore prova le regole, non la matematica: libsodium si innesta in quel file.
 - **Il formato dei dati è provvisorio.** JSON ordinato al posto del CBOR; la specifica dei byte è un lavoro a parte.
-- **Il trasporto non c'è.** Relay, buste cifrate, checkpoint, stati di consegna, liste d'accesso, inviti, manifest, crash del telefono: 21 scenari su 64 restano da fare (`test/da-fare.test.ts`). Con loro manca il recupero "quando mancano informazioni": frontiera sconosciuta, relay che trattiene eventi, fonti in disaccordo.
+- **Il relay è finto.** Sta in memoria, con un orologio che si sposta a comando. Le buste non sono cifrate davvero: "aprire una busta" riesce solo a chi è nell'elenco dei destinatari, e basta. I ritardi casuali di pochi secondi tra chi risponde a una richiesta di storico non sono simulati. Un relay vero e la cifratura vera sono il passo successivo.
 - **Niente elenco esaustivo delle storie piccole** (§17): c'è una storia di 7 eventi provata in tutti i 5040 ordini di arrivo, non tutte le storie possibili.

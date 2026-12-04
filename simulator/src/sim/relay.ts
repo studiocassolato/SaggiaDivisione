@@ -1,0 +1,342 @@
+// Il RELAY FINTO: il "postino" del protocollo (§10), con il tempo simulato.
+// Non capisce nulla dei contenuti: conserva buste chiuse fino alla scadenza, decide chi può
+// entrare guardando solo identità e lista d'accesso, tiene un riepilogo per dispositivo.
+// Si può anche farlo comportare male (nascondere, tornare indietro, perdere tutto) per provare
+// che i telefoni se la cavano lo stesso.
+import { groupIdOf, userIdOf, verify } from '../core/crypto.js';
+import { evalIdentity, type Identity } from '../core/evaluate.js';
+import { H, canon } from '../core/hash.js';
+import type { Ev, Hash, Signer } from '../core/types.js';
+
+export const SEC = 1000, MIN = 60 * SEC, HOUR = 60 * MIN, DAY = 24 * HOUR;
+export class Clock {
+  now = 0;
+  advance(ms: number) { this.now += ms; }
+}
+
+export const LIMITS = {
+  envelopeMinDays: 7, envelopeMaxDays: 90, wraps: 64, checkpointDays: 90, checkpointBytes: 64_000,
+  addDevicePer30d: 8, extraBlocksPer30d: 4, envPerDeviceHour: 600, envPerUserDay: 5000,
+  mailboxBytes: 200_000_000, requestsPerInvite: 5, pendingPerInviter: 10, inviteMaxDays: 7,
+  manifestBytes: 16_000, manifestMonths: 36, reservationIdle: 60 * SEC, reservationWait: 10 * MIN,
+};
+
+export interface AccessList {
+  groupId: string; relayId: string; users: string[]; counter: number; prevHash: Hash | null;
+  fromLink: Hash; // anello del registro da cui è ricavata (opaco per il relay)
+  card?: { creator: string; createGroupId: Hash }; // solo con la prima lista
+  signer: Signer; sig: string;
+}
+export const listHash = (l: AccessList) => H('list', canon({ ...l, sig: undefined }));
+
+export interface Envelope {
+  groupId: string; sender: Hash; expiresAt: number;
+  wraps: Hash[]; // dispositivi che possono aprirla (nel protocollo vero: chiavi sigillate, senza nomi)
+  event: Ev; // "cifrato": lo legge solo chi sta in wraps (vedi open())
+  nonce: string;
+}
+export const envHash = (e: Envelope) => H('env', canon({ g: e.groupId, s: e.sender, x: e.expiresAt, w: e.wraps, e: e.event.id, er: e.event.erasable !== undefined, n: e.nonce }));
+/** Aprire una busta: riesce solo a un dispositivo per cui esiste un wrap. */
+export const open = (env: Envelope, deviceId: Hash): Ev | null => (env.wraps.includes(deviceId) ? env.event : null);
+
+export interface CheckpointBody {
+  hasCreateGroup: boolean;
+  heads: Record<Hash, Hash[]>; // per dispositivo autore: teste della catena possedute e valutate
+  noErasable: Record<Hash, Hash[]>; // per dispositivo autore: eventi posseduti senza il testo dichiarato (max 8)
+  roots: { ids?: Hash[]; count: number; hash: Hash }; // eventi firmati da radici
+  identity: Record<string, { count: number; hash: Hash }>; // per membro: riepilogo della catena d'identità
+}
+export interface Checkpoint { groupId: string; device: Hash; counter: number; at: number; expiresAt: number; wraps: Hash[]; body: CheckpointBody }
+
+export interface Invite { groupId: string; relays: string[]; controlHead: Hash; id: string; expiresAt: number; signer: Hash; sig: string }
+export const inviteMsg = (i: Invite) => H('invite', canon({ ...i, sig: undefined }));
+export interface EntryRequest { groupId: string; inviteId: string; inviter: string; userId: string; deviceId: Hash; code: string; expiresAt: number }
+
+export interface Manifest { user: string; device: Hash; counter: number; groups: { groupId: string; relays: string[] }[]; recipients: string[]; writtenAt: number }
+
+export type Refusal = { ok: false; why: string };
+export type Ok<T = {}> = { ok: true } & T;
+const no = (why: string): Refusal => ({ ok: false, why });
+
+interface LogEntry { hash: Hash; env: Envelope | null }
+interface State {
+  identity: Map<string, Map<Hash, Ev>>;
+  idTimes: { user: string; kind: string; target?: Hash; at: number }[];
+  lists: Map<string, AccessList>;
+  cards: Map<string, { creator: string; createGroupId: Hash }>;
+  logs: Map<string, { epoch: string; entries: LogEntry[] }>;
+  sent: { device: Hash; user: string; at: number }[];
+  checkpoints: Map<string, Map<Hash, Checkpoint>>;
+  mailboxes: Map<Hash, { env: Envelope; from: string; bytes: number }[]>;
+  mailboxUsed: Map<string, number>;
+  reservations: Map<Hash, { user: string; counter: number; at: number; last: number }>;
+  lapsed: Set<string>;
+  requests: EntryRequest[];
+  manifests: Map<string, Map<Hash, Manifest>>;
+  waitingChains: Map<string, number>; // userId in sala d'attesa -> scadenza della richiesta
+}
+
+export class VirtualRelay {
+  private s: State = this.fresh();
+  /** guasti simulati */
+  hiddenIdentity = new Set<Hash>(); // eventi d'identità che il relay "perde" o nasconde
+  withhold: ((env: Envelope, reader: Hash) => boolean) | null = null; // buste del registro che non consegna a quel lettore
+  dropMailbox: ((env: Envelope, target: Hash) => boolean) | null = null; // buste che fa sparire dalle caselle
+  private epochN = 0;
+  /** un relay può accettare identità e manifest di chiunque (elenco iniziale dell'app) oppure solo dei membri dei suoi gruppi */
+  constructor(readonly id: string, readonly clock: Clock, readonly open = false) {}
+
+  private fresh(): State {
+    return { identity: new Map(), idTimes: [], lists: new Map(), cards: new Map(), logs: new Map(), sent: [], checkpoints: new Map(), mailboxes: new Map(),
+      mailboxUsed: new Map(), reservations: new Map(), lapsed: new Set(), requests: [], manifests: new Map(), waitingChains: new Map() };
+  }
+  snapshot(): unknown { return structuredClone(this.s); }
+  /** il relay torna a uno stato vecchio (ripristino da un backup, o malafede) */
+  rollback(snap: unknown) { this.s = structuredClone(snap as State); }
+  /** il relay perde tutto */
+  wipe() { this.s = this.fresh(); }
+
+  // ------------------------------------------------------------------ S0 identità
+  private ident(): Identity { const all: Ev[] = []; for (const m of this.s.identity.values()) for (const e of m.values()) if (!this.hiddenIdentity.has(e.id)) all.push(e); return evalIdentity(all); }
+  /** il relay perde davvero un evento d'identità (guasto) */
+  loseIdentity(id: Hash) { for (const m of this.s.identity.values()) m.delete(id); }
+  private userOfDevice(dev: Hash): string | undefined { return this.ident().devices.get(dev)?.userId; }
+  private knowsUser(u: string): boolean { return this.open || [...this.s.lists.values()].some((l) => l.users.includes(u)) || (this.s.waitingChains.get(u) ?? -1) >= this.clock.now; }
+
+  depositIdentity(e: Ev, creating = false): Ok | Refusal {
+    const s = e.h.signer;
+    if (e.h.family !== 'identity' || s.kind !== 'root' || userIdOf(s.rootPub) !== s.userId || e.h.groupId !== s.userId || !verify(s.rootPub, e.id, e.sig)) return no('non verifica sotto la radice di quell\'utente');
+    if (!creating && !this.knowsUser(s.userId)) return no('utente sconosciuto a questo relay');
+    const chain = this.s.identity.get(s.userId) ?? new Map<Hash, Ev>();
+    if (chain.has(e.id) || this.hiddenIdentity.has(e.id)) return { ok: true }; // un relay in malafede dice "ricevuto" e continua a nasconderlo
+    const since = this.clock.now - 30 * DAY;
+    if (e.h.type === 'AddDevice') {
+      if (this.s.idTimes.filter((t) => t.user === s.userId && t.kind === 'add' && t.at > since).length >= LIMITS.addDevicePer30d) return no('troppi AddDevice in 30 giorni');
+      this.s.idTimes.push({ user: s.userId, kind: 'add', at: this.clock.now });
+    } else if (e.h.type === 'BlockDevice') {
+      const target = e.h.refs[0];
+      const already = [...chain.values()].some((x) => x.h.type === 'BlockDevice' && x.h.refs[0] === target);
+      // il PRIMO blocco di un dispositivo è sempre accettato, qualunque cosa sia successa prima
+      if (already) {
+        if (this.s.idTimes.filter((t) => t.kind === 'block+' && t.target === target && t.at > since).length >= LIMITS.extraBlocksPer30d) return no('troppi blocchi ulteriori in 30 giorni');
+        this.s.idTimes.push({ user: s.userId, kind: 'block+', target, at: this.clock.now });
+      }
+    }
+    chain.set(e.id, e);
+    this.s.identity.set(s.userId, chain);
+    return { ok: true };
+  }
+  /** catena d'identità di un utente: leggibile da chi condivide una lista con lui (qui: da chi è connesso) */
+  identityOf(user: string): Ev[] { return [...(this.s.identity.get(user)?.values() ?? [])].filter((e) => !this.hiddenIdentity.has(e.id)); }
+  identitySummary(user: string): { count: number; hash: Hash } { const ids = this.identityOf(user).map((e) => e.id).sort(); return { count: ids.length, hash: H('ids', ...ids) }; }
+
+  // ------------------------------------------------------------------ S1 accesso
+  /** Il dispositivo firma una challenge; il relay lo ammette se è attivo e il suo utente è nella lista del gruppo. */
+  admits(deviceId: Hash, groupId: string, proof: { nonce: string; sig: string }): boolean {
+    const id = this.ident();
+    const d = id.devices.get(deviceId);
+    if (!d || id.access(deviceId) !== 'active') return false;
+    if (!verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig)) return false;
+    return !!this.s.lists.get(groupId)?.users.includes(d.userId);
+  }
+  list(groupId: string): AccessList | undefined { return this.s.lists.get(groupId); }
+  card(groupId: string) { return this.s.cards.get(groupId); }
+
+  /** `chain`: con la PRIMA lista il creatore deposita anche la propria catena d'identità (si verifica da sola, come in sala d'attesa). */
+  publishList(l: AccessList, chain: Ev[] = []): Ok | Refusal {
+    if (l.relayId !== this.id) return no('lista firmata per un altro relay');
+    const cur = this.s.lists.get(l.groupId);
+    const card = this.s.cards.get(l.groupId) ?? l.card;
+    if (!card) return no('manca la scheda del gruppo');
+    if (groupIdOf(card.creator, card.createGroupId) !== l.groupId) return no('la scheda non corrisponde al gruppo');
+    if (!l.users.includes(card.creator)) return no('lista senza il proprietario');
+    if (!cur && !this.knowsUser(card.creator)) {
+      const before = this.s.identity.get(card.creator);
+      const keep = before ? new Map(before) : undefined;
+      for (const e of chain) if (e.h.signer.kind === 'root' && e.h.signer.userId === card.creator) this.depositIdentity(e, true);
+      const r = this.publishList2(l, cur, card);
+      if (!r.ok) { if (keep) this.s.identity.set(card.creator, keep); else this.s.identity.delete(card.creator); }
+      return r;
+    }
+    return this.publishList2(l, cur, card);
+  }
+  private publishList2(l: AccessList, cur: AccessList | undefined, card: { creator: string; createGroupId: Hash }): Ok | Refusal {
+    const id = this.ident();
+    const msg = listHash(l);
+    const byRoot = l.signer.kind === 'root';
+    if (l.signer.kind === 'root') {
+      if (l.signer.userId !== card.creator || userIdOf(l.signer.rootPub) !== card.creator || !verify(l.signer.rootPub, msg, l.sig)) return no('firma della radice non valida');
+    } else {
+      const d = id.devices.get(l.signer.deviceId);
+      if (!d || d.userId !== card.creator || d.role !== 'principal' || d.blocks.length || !verify(d.signPub, msg, l.sig)) return no('non firmata da un dispositivo principale valido del proprietario');
+    }
+    if (!cur) {
+      if (l.counter !== 0 || l.prevHash !== null) return no('la prima lista ha contatore 0 e nessuna precedente');
+    } else if (byRoot) {
+      if (l.counter <= cur.counter) return no('la radice deve usare un contatore più alto');
+    } else {
+      // un dispositivo avanza di uno e deve citare la lista in vigore: così un telefono rubato non può "bruciare" il contatore
+      if (l.counter !== cur.counter + 1 || l.prevHash !== listHash(cur)) return no('contatore o lista precedente non corrispondono');
+    }
+    this.s.cards.set(l.groupId, card);
+    this.s.lists.set(l.groupId, l);
+    return { ok: true };
+  }
+
+  // ------------------------------------------------------------------ S2/S3 buste
+  private log(g: string) { let l = this.s.logs.get(g); if (!l) { l = { epoch: `${this.id}/e${++this.epochN}`, entries: [] }; this.s.logs.set(g, l); } return l; }
+  private expire() {
+    for (const l of this.s.logs.values()) for (const e of l.entries) if (e.env && e.env.expiresAt <= this.clock.now) e.env = null; // resta l'hash, sparisce la busta
+    for (const m of this.s.checkpoints.values()) for (const [k, c] of m) if (c.expiresAt <= this.clock.now) m.delete(k);
+    this.s.requests = this.s.requests.filter((r) => r.expiresAt > this.clock.now);
+    const mm = LIMITS.manifestMonths * 30 * DAY;
+    for (const m of this.s.manifests.values()) for (const [k, x] of m) if (x.writtenAt + mm <= this.clock.now) m.delete(k);
+    for (const [u, exp] of this.s.waitingChains) if (exp + 30 * DAY <= this.clock.now && !this.open && ![...this.s.lists.values()].some((l) => l.users.includes(u))) { this.s.waitingChains.delete(u); this.s.identity.delete(u); }
+  }
+  post(session: Session, env: Envelope): Ok | Refusal {
+    if (!session.ok(env.groupId)) return no('accesso negato');
+    if (env.sender !== session.deviceId) return no('il mittente dichiarato non è il dispositivo autenticato');
+    const days = (env.expiresAt - this.clock.now) / DAY;
+    if (days < LIMITS.envelopeMinDays || days > LIMITS.envelopeMaxDays) return no('scadenza fuori dai limiti');
+    if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
+    const user = this.userOfDevice(session.deviceId)!;
+    if (this.s.sent.filter((x) => x.device === session.deviceId && x.at > this.clock.now - HOUR).length >= LIMITS.envPerDeviceHour) return no('quota oraria del dispositivo');
+    if (this.s.sent.filter((x) => x.user === user && x.at > this.clock.now - DAY).length >= LIMITS.envPerUserDay) return no('quota giornaliera dell\'utente');
+    const l = this.log(env.groupId);
+    const h = envHash(env);
+    if (l.entries.some((e) => e.hash === h)) return { ok: true }; // buste identiche: una volta sola
+    l.entries.push({ hash: h, env });
+    this.s.sent.push({ device: session.deviceId, user, at: this.clock.now });
+    return { ok: true };
+  }
+  /** Lettura dal punto in cui il client era arrivato. Se il punto non corrisponde più (relay tornato indietro, nuova epoch): "reset". */
+  read(session: Session, g: string, cursor?: { epoch: string; offset: number; hash: Hash }): Refusal | Ok<{ reset: boolean; epoch: string; items: { offset: number; hash: Hash; env: Envelope }[] }> {
+    if (!session.ok(g)) return no('accesso negato');
+    this.expire();
+    const l = this.log(g);
+    let from = 0, reset = false;
+    if (cursor) {
+      if (cursor.epoch === l.epoch && l.entries[cursor.offset]?.hash === cursor.hash) from = cursor.offset + 1;
+      else reset = true;
+    }
+    const items: { offset: number; hash: Hash; env: Envelope }[] = [];
+    l.entries.forEach((e, i) => { if (i >= from && e.env && !(this.withhold?.(e.env, session.deviceId))) items.push({ offset: i, hash: e.hash, env: e.env }); });
+    return { ok: true, reset, epoch: l.epoch, items };
+  }
+  /** Per non crescere all'infinito: nuova epoch, senza le buste scadute. Per i client è un normale "reset". */
+  newEpoch(g: string) { this.expire(); const l = this.log(g); this.s.logs.set(g, { epoch: `${this.id}/e${++this.epochN}`, entries: l.entries.filter((e) => e.env) }); }
+
+  // ------------------------------------------------------------------ S5 checkpoint
+  putCheckpoint(session: Session, c: Checkpoint): Ok | Refusal {
+    if (!session.ok(c.groupId) || c.device !== session.deviceId) return no('accesso negato');
+    if (canon(c.body).length > LIMITS.checkpointBytes) return no('checkpoint troppo grande');
+    const m = this.s.checkpoints.get(c.groupId) ?? new Map<Hash, Checkpoint>();
+    const old = m.get(c.device);
+    if (old && old.counter >= c.counter) return no('contatore non crescente');
+    m.set(c.device, c);
+    this.s.checkpoints.set(c.groupId, m);
+    return { ok: true };
+  }
+  checkpoints(session: Session, g: string): Checkpoint[] {
+    if (!session.ok(g)) return [];
+    this.expire();
+    return [...(this.s.checkpoints.get(g)?.values() ?? [])];
+  }
+
+  // ------------------------------------------------------------------ S7 caselle
+  private coMembers(a: string, b: string) { return [...this.s.lists.values()].some((l) => l.users.includes(a) && l.users.includes(b)); }
+  /** "Rispondo io": prenota la risposta alla richiesta (contatore del checkpoint) di un dispositivo. */
+  reserve(session: Session, target: Hash, counter: number): Ok | (Refusal & { waitMs?: number }) {
+    const me = this.userOfDevice(session.deviceId), tu = this.userOfDevice(target);
+    if (!me || !tu || !this.coMembers(me, tu)) return no('non siete nello stesso gruppo');
+    const key = `${me}|${target}|${counter}`;
+    const cur = this.s.reservations.get(target);
+    if (cur && cur.counter === counter && cur.user !== me) {
+      if (this.clock.now - cur.last >= LIMITS.reservationIdle) { this.s.lapsed.add(`${cur.user}|${target}|${counter}`); } // chi tace perde il turno
+      else if (this.clock.now - cur.at < LIMITS.reservationWait) return { ok: false, why: 'sta già rispondendo un altro', waitMs: Math.min(cur.at + LIMITS.reservationWait, cur.last + LIMITS.reservationIdle) - this.clock.now };
+    }
+    if (cur && cur.counter === counter && cur.user === me) {
+      if (this.clock.now - cur.last >= LIMITS.reservationIdle) { this.s.lapsed.add(key); this.s.reservations.delete(target); return no('prenotazione decaduta: non si può ripetere per lo stesso contatore'); }
+      return { ok: true };
+    }
+    if (this.s.lapsed.has(key)) return no('prenotazione decaduta: non si può ripetere per lo stesso contatore');
+    this.s.reservations.set(target, { user: me, counter, at: this.clock.now, last: this.clock.now });
+    return { ok: true };
+  }
+  postMailbox(session: Session, target: Hash, env: Envelope): Ok | Refusal {
+    const me = this.userOfDevice(session.deviceId), tu = this.userOfDevice(target);
+    if (!me || !tu || !session.any() || !this.coMembers(me, tu)) return no('casella scrivibile solo dai co-membri');
+    const bytes = canon(env.event).length;
+    const k = `${me}|${target}`;
+    if ((this.s.mailboxUsed.get(k) ?? 0) + bytes > LIMITS.mailboxBytes) return no('quota della casella esaurita');
+    this.s.mailboxUsed.set(k, (this.s.mailboxUsed.get(k) ?? 0) + bytes);
+    const box = this.s.mailboxes.get(target) ?? [];
+    if (!this.dropMailbox?.(env, target)) box.push({ env, from: me, bytes });
+    this.s.mailboxes.set(target, box);
+    const r = this.s.reservations.get(target);
+    if (r && r.user === me) r.last = this.clock.now;
+    return { ok: true };
+  }
+  takeMailbox(session: Session): Envelope[] {
+    const box = this.s.mailboxes.get(session.deviceId) ?? [];
+    this.s.mailboxes.delete(session.deviceId);
+    for (const x of box) { const k = `${x.from}|${session.deviceId}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
+    return box.map((x) => x.env);
+  }
+  mailboxSize(target: Hash) { return (this.s.mailboxes.get(target) ?? []).length; }
+
+  // ------------------------------------------------------------------ S8 sala d'attesa
+  requestEntry(inv: Invite, deviceId: Hash, chain: Ev[], code: string): Ok | Refusal {
+    this.expire();
+    if (inv.expiresAt <= this.clock.now) return no('invito scaduto');
+    if (inv.expiresAt - this.clock.now > LIMITS.inviteMaxDays * DAY) return no('invito con scadenza troppo lunga');
+    const id = this.ident();
+    const d = id.devices.get(inv.signer);
+    const l = this.s.lists.get(inv.groupId);
+    if (!d || !l || !l.users.includes(d.userId) || id.access(inv.signer) !== 'active' || !verify(d.signPub, inviteMsg(inv), inv.sig)) return no('invito non valido');
+    if (this.s.requests.filter((r) => r.inviteId === inv.id).length >= LIMITS.requestsPerInvite) return no('troppe richieste per questo invito');
+    if (this.s.requests.filter((r) => r.inviter === d.userId).length >= LIMITS.pendingPerInviter) return no('sala d\'attesa piena per chi ha invitato');
+    const s0 = chain[0]?.h.signer;
+    if (!s0 || s0.kind !== 'root') return no('catena d\'identità mancante');
+    this.s.waitingChains.set(s0.userId, inv.expiresAt);
+    for (const e of chain) { const r = this.depositIdentity(e); if (!r.ok) return r; }
+    if (this.ident().devices.get(deviceId)?.userId !== s0.userId) return no('il dispositivo non appartiene a quella identità');
+    this.s.requests.push({ groupId: inv.groupId, inviteId: inv.id, inviter: d.userId, userId: s0.userId, deviceId, code, expiresAt: inv.expiresAt });
+    return { ok: true };
+  }
+  requests(session: Session, g: string): EntryRequest[] { this.expire(); return session.ok(g) ? this.s.requests.filter((r) => r.groupId === g) : []; }
+  rejectRequest(session: Session, g: string, userId: string) { if (session.ok(g) && this.userOfDevice(session.deviceId) === this.s.cards.get(g)?.creator) this.s.requests = this.s.requests.filter((r) => !(r.groupId === g && r.userId === userId)); }
+  private clearRequests(g: string, users: string[]) { this.s.requests = this.s.requests.filter((r) => !(r.groupId === g && users.includes(r.userId))); }
+
+  // ------------------------------------------------------------------ S9 manifest
+  putManifest(m: Manifest, proof: { nonce: string; sig: string }): Ok | Refusal {
+    const id = this.ident();
+    const d = id.devices.get(m.device);
+    if (!d || d.userId !== m.user || d.blocks.length || !verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig)) return no('dispositivo non valido');
+    if (!this.knowsUser(m.user)) return no('questo relay non accetta manifest di utenti sconosciuti');
+    if (canon(m).length > LIMITS.manifestBytes) return no('manifest troppo grande');
+    const mine = this.s.manifests.get(m.user) ?? new Map<Hash, Manifest>();
+    const old = mine.get(m.device);
+    if (old && old.counter >= m.counter) return no('contatore non crescente');
+    mine.set(m.device, m); this.s.manifests.set(m.user, mine);
+    return { ok: true };
+  }
+  /** Li legge un dispositivo dell'utente oppure la sua radice (che firma la challenge). Il manifest di un dispositivo bloccato resta. */
+  manifests(user: string, reader: { rootPub: string; nonce: string; sig: string } | { deviceId: Hash; nonce: string; sig: string }): Manifest[] {
+    this.expire();
+    if ('rootPub' in reader) { if (userIdOf(reader.rootPub) !== user || !verify(reader.rootPub, H('challenge', this.id, reader.nonce), reader.sig)) return []; }
+    else { const d = this.ident().devices.get(reader.deviceId); if (!d || d.userId !== user || !verify(d.signPub, H('challenge', this.id, reader.nonce), reader.sig)) return []; }
+    return [...(this.s.manifests.get(user)?.values() ?? [])].filter((m) => 'rootPub' in reader ? m.recipients.includes('recovery:' + user) : m.recipients.includes(reader.deviceId));
+  }
+
+  /** chiamato dal client del proprietario dopo aver pubblicato una lista: chi è entrato esce dalla sala d'attesa */
+  admitted(g: string) { const l = this.s.lists.get(g); if (l) this.clearRequests(g, l.users); }
+  /** una sessione autenticata (challenge firmata) */
+  session(deviceId: Hash, sign: (msg: string) => string): Session {
+    const nonce = `${this.id}/${this.clock.now}/${Math.floor(this.epochN)}/${deviceId.slice(0, 6)}`;
+    const proof = { nonce, sig: sign(H('challenge', this.id, nonce)) };
+    const relay = this;
+    return { deviceId, proof, ok: (g) => relay.admits(deviceId, g, proof), any: () => [...relay.s.lists.keys()].some((g) => relay.admits(deviceId, g, proof)) };
+  }
+}
+export interface Session { deviceId: Hash; proof: { nonce: string; sig: string }; ok(groupId: string): boolean; any(): boolean }

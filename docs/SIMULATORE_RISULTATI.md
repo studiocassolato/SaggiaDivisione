@@ -8,7 +8,7 @@ Questo documento è scritto senza gergo. I dettagli tecnici sono nei test citati
 
 - Le regole del protocollo ora esistono come **programma** (TypeScript), non solo come testo.
 - Un simulatore finge un gruppo (persone, telefoni, le 24 parole, un ladro) e lo fa "giocare" a caso, poi controlla nove "regole d'oro".
-- **43 dei 64 scenari** del catalogo sono test fissi e passano tutti. Gli altri 21 riguardano il trasporto (relay, consegne, inviti) e sono ancora da fare.
+- **Tutti i 64 scenari** del catalogo sono test fissi e passano. I 21 sul trasporto (relay, consegne, inviti, recupero) sono arrivati per ultimi, con un relay finto (§10).
 - Sulla bozza 0.5 il simulatore ha trovato **un difetto serio nel registro del proprietario** (R1): dopo il furto e il blocco di un telefono, il gruppo poteva ritrovarsi senza membri. Otto giri di revisione su carta non l'avevano visto.
 - La correzione è stata scritta e poi **attaccata apposta** da due revisori automatici con il simulatore come giudice. L'attacco ha trovato altri difetti, più sottili: una spesa o una rimozione onesta che, dopo il blocco, finiva sulla persona sbagliata (§4).
 - **Tutto questo è corretto nella bozza 0.6**, e con le regole finali **40.000 partite a caso (20.000 oneste e 20.000 con ladri) non rompono nessuna regola d'oro**.
@@ -132,21 +132,19 @@ Per scrivere il programma ho dovuto decidere. La 0.6 li fissa tutti nel testo (o
 
 ## 7. Cosa non è coperto
 
-- **Trasporto**: relay vero, buste cifrate, checkpoint, "consegnato a", liste d'accesso, inviti, manifest, cambio di relay. 21 scenari, elencati in `simulator/test/da-fare.test.ts`. Nel simulatore la rete è "copiare eventi da un telefono all'altro, anche in parte e in disordine".
-- **Crash del telefono e ripristini** (I9).
+- **Relay vero e cifratura vera delle buste**: il relay è finto e sta in memoria; "aprire una busta" riesce solo a chi è tra i destinatari, senza matematica dietro (§10).
 - **Crittografia**: finta e ripetibile, per provare le regole e non la matematica.
 - **Formato dei byte**: JSON ordinato al posto del CBOR.
 - **Tutte le storie piccole**: il §17 le chiede; per ora c'è una storia di 7 eventi provata in tutti i 5.040 ordini di arrivo.
 - La regola d'oro "si rientra sempre con le 24 parole" è provata solo in uno scenario, non a caso.
 - Gli scenari T03 e T60 sono coperti solo in parte.
-- **Recupero quando mancano informazioni**: le partite finiscono con "tutti ricevono tutto e il blocco ha la frontiera giusta". Non è ancora provato cosa succede se la frontiera giusta non si conosce, se il relay trattiene qualcosa, o se due fonti raccontano storie diverse. Arriverà con il relay finto.
 - Le partite a caso non provano due telefoni sullo stesso "slot".
 - Le regole d'oro non controllano "i soldi vanno alla persona giusta": quello lo provano solo gli scenari fissi del §4.
 
 ## 8. Prossimi passi proposti
 
-1. Aggiungere al simulatore il relay finto, con il tempo simulato (scadenze, telefono spento per due anni, relay che perde i dati) con le sue regole (liste d'accesso, checkpoint, stati di consegna) e coprire i 21 scenari mancanti più quelli emersi dalle review (§9).
-2. Un giro di attacco dedicato sulle due correzioni del §4.2.
+1. ~~Il relay finto con il tempo simulato e i 21 scenari mancanti.~~ Fatto (§10).
+2. Un giro di attacco dedicato sulle due correzioni del §4.2, e uno sul trasporto ora che è eseguibile.
 3. Solo dopo: formato dei dati e API, costruiti sullo stesso nucleo; poi relay vero e chatboard.
 
 ## 9. Le due review esterne della 0.6
@@ -179,4 +177,66 @@ Cosa hanno trovato, in parole semplici:
 - *Il ladro può decidere quale di due decisioni oneste vince*: provato, non è così.
 - *Posto creato senza persona*: finché nel registro vero non ha mai avuto un titolare, i pagamenti verso di lui contano subito e chiunque può annullarli; un annullamento resta definitivo. È la regola voluta.
 
-**Solo testo, parte sul trasporto** (non ancora eseguita): "replicato" è una dichiarazione dell'altro telefono e non una prova; l'atto di nascita del gruppo ha un suo campo nei riepiloghi; l'elenco cifrato dei gruppi dura 36 mesi invece di 12; chi "prenota" la risposta a un telefono nuovo e poi tace perde la prenotazione dopo un minuto; i blocchi ripetuti dello stesso telefono hanno un limite che si rinnova ogni 30 giorni; bloccando un proprio telefono il proprietario conferma nello stesso gesto la nuova lista d'accesso.
+**Parte sul trasporto** (allora solo testo; ora eseguita, vedi §10): "replicato" è una dichiarazione dell'altro telefono e non una prova; l'atto di nascita del gruppo ha un suo campo nei riepiloghi; l'elenco cifrato dei gruppi dura 36 mesi invece di 12; chi "prenota" la risposta a un telefono nuovo e poi tace perde la prenotazione dopo un minuto; i blocchi ripetuti dello stesso telefono hanno un limite che si rinnova ogni 30 giorni; bloccando un proprio telefono il proprietario conferma nello stesso gesto la nuova lista d'accesso.
+
+## 10. Il relay finto: consegne, inviti, recupero, telefoni che si spengono
+
+Fino a qui nel simulatore la "rete" era copiare eventi da un telefono all'altro. Ora c'è un **relay finto**: un postino in memoria che segue le regole del §10 del protocollo, con un orologio che si sposta a comando (un telefono resta spento cento giorni in un millisecondo). Il gruppo di prova nasce come nascerebbe davvero: Anna crea il gruppo, Bruno e Carla entrano con un invito, e tutto ciò che un telefono sa lo ha ricevuto dal relay.
+
+Il relay finto si può far comportare male: trattenere le buste a un telefono, svuotare le caselle, tornare a uno stato di ieri, perdere tutto.
+
+### Cosa è stato provato
+
+| Tema | Esempio | Esito |
+|---|---|---|
+| Buste scadute | Bruno scrive, poi il suo secondo telefono resta spento 100 giorni. Al rientro la busta sul relay non c'è più | La riceve dalla casella, da Anna, senza mai essere online insieme a lei |
+| "Consegnato a tutti" | Nessuno si collega, o i riepiloghi degli altri sono scaduti | Mai dichiarato senza prove; il conteggio può anche scendere |
+| Testo mancante | Carla ha l'intestazione di un messaggio ma non il testo | Il suo riepilogo non "copre" il messaggio; Bruno continua a ripubblicarlo e glielo manda in casella |
+| Autore che non manda mai il testo | Bruno spedisce solo l'intestazione | Nessuno rispedisce a vuoto, le caselle restano vuote, il resto scorre |
+| Valanga di eventi | 300 messaggi senza testo, 140 eventi firmati con le 24 parole | Il riepilogo resta sotto i 64 KB e non dichiara coperture false |
+| Relay che nasconde un blocco | Anna blocca il telefono rubato, il relay "non lo sa" | I membri se lo passano in casella e smettono di cifrare per quel telefono; se il relay l'ha solo perso, il primo che si collega lo rimette |
+| Ingresso a tempi sfasati | Anna invita lunedì, Bruno chiede martedì, Anna ammette mercoledì, lo storico arriva sabato | Funziona; Bruno non firma nulla finché non ha visto il proprio ingresso |
+| Sala d'attesa | Sei richieste con lo stesso invito; undici da inviti di Bruno | La sesta e l'undicesima sono rifiutate; un altro membro può ancora invitare |
+| Lista d'accesso | Senza il proprietario, contatore saltato, firmata da chi non può | Rifiutate. Solo le 24 parole possono saltare il contatore |
+| Telefono del proprietario rubato | Il ladro fa entrare un complice con una lista formalmente perfetta | Dopo il blocco l'app mostra "esce: il complice" e con la conferma lo toglie; da sola non toglie mai nessuno |
+| Relay tornato indietro | Il relay torna a quando Carla c'era ancora (o non c'era ancora) | Tutti avvisati. Carla si ricollega ma non apre nulla: le buste seguono il registro, non la lista |
+| Cambio di relay | Carla ha il telefono spento durante il trasloco; il vecchio relay viene spento | Ritrova il gruppo con un invito di Bruno, e prende il relay nuovo dal proprio registro, non dall'invito |
+| Sole 24 parole | Telefono nuovo, gruppo su un relay che l'app non conosce | Identità dalle parole, gruppo dall'elenco cifrato, storia dagli altri |
+| Unico telefono rubato e bloccato | Il ladro prova a svuotare l'elenco dei gruppi | Non può: l'elenco resta, e Carla lo rilegge con le parole |
+| Completezza | Due fonti d'accordo, ma una spesa esiste solo su un telefono spento | Lo stato dice "allineato a 2 fonti", mai "completo"; la spesa si aggiunge quando arriva |
+| Telefono che si spegne a metà firma | In ognuno dei punti tra database, contatore e pubblicazione | Al riavvio riprende senza doppioni e senza biforcare la propria catena |
+| Database vecchio ripristinato | Il sistema rimette il database di ieri | Il telefono non firma più; se ne esce solo riarruolandolo con le 24 parole |
+| Due firme nello stesso istante | Chat e spesa premute insieme | In fila su un client onesto; con un client guasto nasce un fork e tutti lo vedono |
+| Riepilogo bugiardo | Carla dichiara che "il telefono di Bruno" ha una testa che Bruno non conosce | Bruno continua a firmare. Si ferma solo davanti a un evento con la sua vera firma che non ha |
+| Proprietario perso | Anna perde tutto; Bruno apre un gruppo nuovo e riporta i saldi | I saldi tornano al centesimo; se Bruno "aggiusta" un riporto, Carla lo scopre rifacendo i conti dal gruppo vecchio |
+
+### Recupero quando mancano informazioni
+
+Era il limite dichiarato dopo le review (§9). Ora è provato:
+
+- **Blocco senza sapere l'ultimo evento buono.** Carla blocca il telefono perso da uno nuovo che non ha ancora la storia. Tutto ciò che veniva da quel telefono va "in sospeso", uguale su tutti i telefoni. Quando ha la storia, Carla indica l'ultimo evento suo con un secondo blocco e tutto torna valido.
+- **Relay che trattiene eventi a un solo telefono.** Finché dura, quel telefono vede conti diversi dagli altri. Ma lo sa: i riepiloghi altrui gli mostrano qualcosa che non ha, e l'app dice "con lacune note". Chi ha scritto vede "3 raggiunti, 1 in attesa", non "consegnato a tutti". Se il relay trattiene solo le buste, la casella ripara da sola.
+- **Ciò che tutti hanno perso non torna.** Una spesa che avevano solo due telefoni, distrutti lo stesso giorno, non esiste più. I telefoni rimasti concordano tra loro sulla storia senza quella spesa, e nessuno può accorgersene: è il motivo per cui l'app non scrive mai "completo".
+
+### Partite a caso sulla rete
+
+Oltre agli scenari fissi: partite in cui cinque telefoni scrivono e si collegano in ordine sparso, passano giorni o mesi, e il relay ogni tanto trattiene le buste a qualcuno, butta le caselle, torna a una copia vecchia o perde tutto. Poi il relay torna onesto e si controlla che tutti abbiano gli stessi eventi e lo stesso stato, che nessuno abbia mai dichiarato una consegna non vera, e che nessun telefono abbia smesso di firmare per un falso allarme.
+
+Per fidarsi dei controlli li abbiamo messi alla prova: rompendo apposta il programma in tre punti (riepilogo troppo generoso, nessun aiuto via casella, outbox chiusa troppo presto), la prima partita se ne accorge ogni volta.
+
+### Cosa ha fatto cambiare nel testo del protocollo
+
+Costruire il relay ha fatto emergere quattro punti che il testo non diceva. Sono piccoli e non cambiano nessuna regola su soldi o membri:
+
+1. **La prima lista arriva con l'identità di chi crea il gruppo.** Il relay deve riconoscere il telefono che firma la prima lista, ma accettava identità solo di chi era già in una lista: un cane che si morde la coda. Ora la catena d'identità del creatore viaggia insieme alla prima lista.
+2. **Il riepilogo porta la data e si ripubblica a ogni collegamento.** Senza data, chi vede un riepilogo vecchio non sa distinguere "gli manca" da "non si è ancora collegato", e spedirebbe in casella cose che stanno già sul relay. Ora si manda in casella solo ciò che manca a chi si è collegato *dopo*.
+3. **Un solo contatore del riepilogo per gruppo, uguale su tutti i relay.** Con un contatore per relay, durante un trasloco gli altri scartavano il riepilogo "nuovo" di Carla perché aveva un numero più basso di quello vecchio. Trovato dallo scenario del cambio di relay.
+4. **Se il relay ha perso tutto, il telefono del proprietario rimette scheda e lista da zero.** Era implicito in "i dispositivi ripubblicano"; ora è scritto.
+
+Nel programma delle regole è cambiata una riga: una frontiera di blocco che indica un evento non ricevuto ora viene dichiarata come lacuna subito, anche se di quel telefono non si ha nessun altro evento.
+
+### Cosa resta da dire
+
+- **Chi viene rimosso non lo viene a sapere dal gruppo.** Dopo la rimozione nessuno cifra più nulla per lui, nemmeno l'evento che lo rimuove. Se ne accorge solo perché il relay non lo fa più entrare, e la sua app continua a mostrargli il gruppo come attuale. Si potrebbe mandargli quell'evento come ultima busta: è una scelta da fare.
+- **Un membro scorretto può far comparire "con lacune note" agli altri** dichiarando cose inventate nel proprio riepilogo. Non ferma nessuno e non tocca i conti.
+- Il relay è finto: niente cifratura vera, niente rete vera, niente ritardi casuali di pochi secondi. Sono il lavoro successivo.

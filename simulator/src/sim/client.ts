@@ -1,0 +1,520 @@
+// Il TELEFONO visto dal lato della rete: cosa fa un client onesto con il relay (§10, §12, §13).
+// Usa le regole del nucleo (evaluate) per sapere chi è membro; il relay non decide mai nulla.
+import { eventIdOf, groupIdOf } from '../core/crypto.js';
+import { evalIdentity, type GroupState } from '../core/evaluate.js';
+import { H, canon } from '../core/hash.js';
+import type { Ev, Hash } from '../core/types.js';
+import { DAY, LIMITS, VirtualRelay, Clock, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
+import type { Device, User } from './world.js';
+
+export class Net {
+  clock = new Clock();
+  relays = new Map<string, VirtualRelay>();
+  bootstrap: string[] = []; // l'elenco iniziale dell'app
+  down = new Set<string>(); // relay irraggiungibili
+  private n = 0;
+  addRelay(id: string, opts: { open?: boolean; bootstrap?: boolean } = {}): VirtualRelay {
+    const r = new VirtualRelay(id, this.clock, !!opts.open);
+    this.relays.set(id, r);
+    if (opts.bootstrap) this.bootstrap.push(id);
+    return r;
+  }
+  get(id: string): VirtualRelay | undefined { return this.down.has(id) ? undefined : this.relays.get(id); }
+  nonce() { return 'net' + ++this.n; }
+}
+
+const signerDevice = (e: Ev) => (e.h.signer.kind === 'device' ? e.h.signer.deviceId : undefined);
+
+/** l'atto di nascita del gruppo g, se la replica lo possiede */
+export function findCreateGroup(store: Map<Hash, Ev>, g: string): Ev | undefined {
+  for (const e of store.values()) {
+    if (e.h.type !== 'CreateGroup' || e.h.groupId !== null) continue;
+    const s = e.h.signer;
+    const user = s.kind === 'root' ? s.userId : (store.get(s.deviceId)?.h.signer as any)?.userId;
+    if (user && groupIdOf(user, e.id) === g) return e;
+  }
+  return undefined;
+}
+
+/** Il riepilogo (checkpoint, S5) di ciò che una replica possiede e ha valutato per un gruppo. Dimensione sempre limitata. */
+export function checkpointBody(store: Map<Hash, Ev>, g: string, st: GroupState): CheckpointBody {
+  const cg = findCreateGroup(store, g);
+  const body: CheckpointBody = { hasCreateGroup: !!cg && st.exists, heads: {}, noErasable: {}, roots: { ids: [], count: 0, hash: H('ids') }, identity: {} };
+  if (!st.exists) return body;
+  const byDev = new Map<Hash, Ev[]>();
+  const roots: Hash[] = [];
+  for (const e of store.values()) {
+    if (e.h.groupId !== g || st.events.get(e.id)?.status !== 'evaluated') continue;
+    const dev = signerDevice(e);
+    if (!dev) { roots.push(e.id); continue; }
+    if (!byDev.has(dev)) byDev.set(dev, []);
+    byDev.get(dev)!.push(e);
+  }
+  for (const [dev, evs] of byDev) {
+    evs.sort((a, b) => (a.h.seq! - b.h.seq!) || (a.id < b.id ? -1 : 1));
+    const missing = evs.filter((e) => e.h.erasableHash !== undefined && e.erasable === undefined);
+    let kept = evs;
+    if (missing.length > 8) {
+      // più di 8 senza testo: mi fermo a prima del nono, senza allungare l'elenco
+      const ninth = missing[8];
+      kept = evs.filter((e) => e.h.seq! < ninth.h.seq!);
+    }
+    const keptIds = new Set(kept.map((e) => e.id));
+    const replaced = new Set(kept.map((e) => e.h.prev).filter((p): p is Hash => !!p));
+    body.heads[dev] = kept.filter((e) => !replaced.has(e.id)).map((e) => e.id).sort();
+    const m = missing.slice(0, 8).filter((e) => keptIds.has(e.id)).map((e) => e.id);
+    if (m.length) body.noErasable[dev] = m;
+  }
+  roots.sort();
+  body.roots = roots.length <= 128 ? { ids: roots, count: roots.length, hash: H('ids', ...roots) } : { count: roots.length, hash: H('ids', ...roots) };
+  const users = new Set<string>([st.owner!, ...[...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u)]);
+  for (const u of [...users].sort()) {
+    const ids = [...store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).map((e) => e.id).sort();
+    body.identity[u] = { count: ids.length, hash: H('ids', ...ids) };
+  }
+  // limite di 64 KB: se un dispositivo ha prodotto una valanga di fork, le sue teste si omettono
+  while (canon(body).length > LIMITS.checkpointBytes) {
+    const worst = Object.entries(body.heads).sort((a, b) => b[1].length - a[1].length)[0];
+    if (!worst || worst[1].length <= 1) break;
+    body.heads[worst[0]] = [];
+  }
+  return body;
+}
+
+/** riepilogo degli eventi firmati da radici che una replica possiede e ha valutato */
+export function rootSummary(store: Map<Hash, Ev>, g: string, st: GroupState): { count: number; hash: Hash } {
+  const ids = [...store.values()].filter((e) => e.h.groupId === g && !signerDevice(e) && st.events.get(e.id)?.status === 'evaluated').map((e) => e.id).sort();
+  return { count: ids.length, hash: H('ids', ...ids) };
+}
+
+/**
+ * Un riepilogo "copre" un evento se chi l'ha scritto dichiara di averlo, testo compreso. Conta l'hash, non il numero.
+ * Per gli eventi radice oltre i 128 l'elenco non c'è: l'evento è coperto solo se l'altro ha esattamente il MIO stesso elenco (`myRoots`).
+ */
+export function covers(body: CheckpointBody, e: Ev, store: Map<Hash, Ev>, myRoots?: { count: number; hash: Hash }): boolean {
+  if (e.h.type === 'CreateGroup' && e.h.groupId === null) return body.hasCreateGroup;
+  const dev = signerDevice(e);
+  if (!dev) return body.roots.ids ? body.roots.ids.includes(e.id) : !!myRoots && myRoots.count === body.roots.count && myRoots.hash === body.roots.hash;
+  if (body.noErasable[dev]?.includes(e.id)) return false;
+  for (const h of body.heads[dev] ?? []) {
+    let cur: Ev | undefined = store.get(h);
+    while (cur) { if (cur.id === e.id) return true; cur = cur.h.prev ? store.get(cur.h.prev) : undefined; }
+  }
+  return false;
+}
+
+export interface Delivery { saved: true; replicated: boolean; reached: number; waiting: number; inactive: number; total: number; deliveredToAll: boolean }
+export type HistoryStatus = 'non verificabile, nessuna fonte' | 'con lacune note' | 'allineato a una sola fonte' | `allineato a ${number} fonti`;
+
+export class Phone {
+  cursors = new Map<string, { epoch: string; offset: number; hash: Hash }>();
+  closed = new Set<Hash>(); // outbox chiusa: l'evento è "replicato"
+  posted = new Map<string, number>(); // relay|evento -> scadenza della busta
+  mailboxed = new Set<string>();
+  cps = new Map<string, Map<Hash, Checkpoint>>();
+  private cpCounter = new Map<string, number>();
+  private cpLast = new Map<string, string>();
+  private cpAt = new Map<string, number>();
+  private asked = new Map<string, number>(); // gruppo -> da quando aspetto lo storico
+  hints = new Map<string, string[]>(); // gruppo -> relay conosciuti da un invito o da un manifest, prima di avere il registro
+  alerts: string[] = [];
+  noSign = new Set<string>(); // gruppi in cui questo telefono ha smesso di firmare (I9, seconda difesa)
+  private listSeen = new Map<string, number>();
+  private manifestCounter = 0;
+  private helped = new Set<string>();
+  /** da quando un evento è disponibile sul relay, per quanto ne so (l'ho letto da lì, o l'ho pubblicato io) */
+  private avail = new Map<Hash, number>();
+  resets = 0;
+  constructor(readonly d: Device, readonly net: Net) {}
+  get me() { return this.d.deviceId; }
+  get user(): User { return this.d.user; }
+  st(g: string) { return this.d.state(g); }
+  private ident() { return evalIdentity(this.d.store.values()); }
+  private sess(r: VirtualRelay) { return r.session(this.me, (m) => this.d.signRaw(m)); }
+  private alert(a: string) { if (!this.alerts.includes(a)) this.alerts.push(a); }
+
+  relaysOf(g: string): VirtualRelay[] {
+    const st = this.st(g);
+    const ids = new Set<string>([...(st.exists ? st.relays : []), ...(this.hints.get(g) ?? [])]);
+    return [...ids].map((id) => this.net.get(id)).filter((r): r is VirtualRelay => !!r);
+  }
+  /** I wrap vanno a TUTTI i dispositivi attivi dei membri attuali secondo il MIO registro, mai secondo la lista del relay. */
+  recipients(g: string): Hash[] {
+    const st = this.st(g);
+    if (!st.exists) return [];
+    const id = this.ident();
+    return [...id.devices.values()].filter((x) => st.currentMembers.includes(x.userId) && id.access(x.deviceId) === 'active').map((x) => x.deviceId).sort();
+  }
+  private envelope(g: string, e: Ev, wraps: Hash[], days = 90): Envelope {
+    return { groupId: g, sender: this.me, expiresAt: this.net.clock.now + days * DAY, wraps, event: e, nonce: this.net.nonce() };
+  }
+  /** eventi che questo telefono deve far arrivare agli altri: quelli firmati da lui, e quelli firmati qui con le 24 parole */
+  private outbox(g: string): Ev[] {
+    const cg = findCreateGroup(this.d.store, g);
+    return [...this.d.store.values()].filter((e) => !this.closed.has(e.id) && (e.h.groupId === g || e === cg)
+      && (signerDevice(e) === this.me || (e.h.signer.kind === 'root' && e.h.signer.userId === this.user.userId)));
+  }
+
+  private outboxHas(e: Ev) { return !this.closed.has(e.id) && (signerDevice(e) === this.me || (e.h.signer.kind === 'root' && e.h.signer.userId === this.user.userId)); }
+
+  /** identità: deposito ciò che il relay non ha (anche un blocco che il relay ha "perso") e prendo ciò che manca a me */
+  syncIdentity(g: string) {
+    for (const r of this.relaysOf(g)) {
+      const users = new Set<string>([this.user.userId, ...(r.list(g)?.users ?? [])]);
+      const st = this.st(g);
+      if (st.exists) for (const s of st.seats.values()) if (s.holder) users.add(s.holder);
+      for (const u of users) {
+        const mine = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u);
+        const theirs = r.identityOf(u);
+        const have = new Set(theirs.map((e) => e.id));
+        for (const e of mine) if (!have.has(e.id)) r.depositIdentity(e);
+        for (const e of theirs) this.incoming(e);
+      }
+    }
+  }
+  private incoming(e: Ev) {
+    // seconda difesa di I9: un evento autentico firmato con la MIA chiave che il mio database non ha = database tornato indietro
+    if (signerDevice(e) === this.me && e.h.groupId && !this.d.store.has(e.id) && e.id === eventIdOf(e.h) && this.d.signRaw(e.id) === e.sig) {
+      this.noSign.add(e.h.groupId);
+      this.alert('database più vecchio delle mie firme: non firmo più finché non mi riarruoli con le 24 parole');
+    }
+    if (!this.avail.has(e.id)) this.avail.set(e.id, this.net.clock.now);
+    this.d.add(e);
+  }
+
+  /** pubblica sul relay ciò che è ancora in outbox; ripubblica prima della scadenza finché non è "replicato" */
+  push(g: string) {
+    const wraps = this.recipients(g);
+    if (!wraps.length) return;
+    for (const r of this.relaysOf(g)) {
+      const s = this.sess(r);
+      if (!s.ok(g)) continue;
+      for (const e of this.outbox(g)) {
+        const k = r.id + '|' + e.id;
+        const exp = this.posted.get(k);
+        if (exp !== undefined && exp - this.net.clock.now > DAY) continue;
+        for (let i = 0; i < wraps.length; i += LIMITS.wraps) { // oltre 64 destinatari: più buste con lo stesso evento
+          const env = this.envelope(g, e, wraps.slice(i, i + LIMITS.wraps));
+          if (r.post(s, env).ok) { this.posted.set(k, env.expiresAt); if (!this.avail.has(e.id)) this.avail.set(e.id, this.net.clock.now); }
+        }
+      }
+    }
+  }
+
+  pull(g: string) {
+    if (!this.relaysOf(g).length) this.alert('nessun relay raggiungibile: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro');
+    this.syncIdentity(g);
+    for (const r of this.relaysOf(g)) {
+      const s = this.sess(r);
+      if (!s.ok(g)) { this.alert(`accesso negato da ${r.id}: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro`); continue; }
+      const ck = r.id + '|' + g;
+      let res = r.read(s, g, this.cursors.get(ck));
+      if (res.ok && res.reset) { this.resets++; this.cursors.delete(ck); res = r.read(s, g); } // rileggo da zero: i doppioni si riconoscono dall'eventId
+      if (res.ok) for (const it of res.items) {
+        const ev = openEnv(it.env, this.me);
+        if (ev) this.incoming(ev);
+        this.cursors.set(ck, { epoch: res.epoch, offset: it.offset, hash: it.hash });
+      }
+      for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
+      const seen = this.cps.get(g) ?? new Map<Hash, Checkpoint>();
+      for (const c of r.checkpoints(s, g)) {
+        if (c.device === this.me) {
+          // seconda difesa di I9: il MIO ultimo riepilogo mostra eventi miei che il database non ha più
+          if ((c.body.heads[this.me] ?? []).some((h) => !this.d.store.has(h))) { this.noSign.add(g); this.alert('database più vecchio delle mie firme: non firmo più finché non mi riarruoli con le 24 parole'); }
+          if ((this.cpCounter.get(g) ?? 0) < c.counter) this.cpCounter.set(g, c.counter);
+          continue;
+        }
+        if (!c.wraps.includes(this.me)) continue;
+        const old = seen.get(c.device);
+        if (!old || c.counter > old.counter) seen.set(c.device, c); // contatore non superiore all'ultimo visto: ignorato
+      }
+      this.cps.set(g, seen);
+    }
+    this.syncIdentity(g); // ora conosco meglio i membri
+    for (const e of this.outbox(g)) if (this.delivery(g, e.id).replicated) this.closed.add(e.id);
+  }
+
+  private validCps(g: string): Checkpoint[] { return [...(this.cps.get(g)?.values() ?? [])].filter((c) => c.expiresAt > this.net.clock.now); }
+
+  /** pubblica il proprio riepilogo. Senza registro (dispositivo appena recuperato) è vuoto e cifrato per gli utenti della lista. */
+  publishCheckpoint(g: string) {
+    const st = this.st(g);
+    const body = checkpointBody(this.d.store, g, st);
+    for (const r of this.relaysOf(g)) {
+      const s = this.sess(r);
+      if (!s.ok(g)) continue;
+      let wraps = this.recipients(g);
+      if (!st.exists) {
+        const id = this.ident();
+        const users = r.list(g)?.users ?? [];
+        wraps = [...id.devices.values()].filter((x) => users.includes(x.userId) && id.access(x.deviceId) === 'active').map((x) => x.deviceId).sort();
+      }
+      const key = r.id + '|' + g;
+      const sig = canon({ body, wraps });
+      // a ogni collegamento lo ripubblico con la data di adesso: così gli altri sanno che mi sono collegato DOPO un certo evento
+      if (this.cpLast.get(key) === sig && this.cpAt.get(key) === this.net.clock.now) continue;
+      // un solo contatore per gruppo, lo stesso su tutti i relay: chi mi legge da due relay sa qual è il più recente
+      const counter = (this.cpCounter.get(g) ?? 0) + 1;
+      const res = r.putCheckpoint(s, { groupId: g, device: this.me, counter, at: this.net.clock.now, expiresAt: this.net.clock.now + LIMITS.checkpointDays * DAY, wraps, body });
+      if (res.ok) { this.cpCounter.set(g, counter); this.cpLast.set(key, sig); this.cpAt.set(key, this.net.clock.now); }
+    }
+    // S7: la richiesta di storico è il riepilogo stesso; dopo 7 giorni senza risposta lo si dice all'utente
+    if (!st.exists) {
+      if (!this.asked.has(g)) this.asked.set(g, this.net.clock.now);
+      else if (this.net.clock.now - this.asked.get(g)! >= 7 * DAY) this.alert('nessun altro dispositivo si è ancora collegato');
+    } else this.asked.delete(g);
+  }
+
+  /** S6: i tre stati di consegna di un evento, basati solo su riepiloghi che lo coprono (mai sull'assenza di notizie) */
+  delivery(g: string, eventId: Hash): Delivery {
+    const e = this.d.store.get(eventId)!;
+    const st = this.st(g);
+    const id = this.ident();
+    const targets = this.recipients(g).filter((x) => x !== this.me);
+    const cps = new Map(this.validCps(g).map((c) => [c.device, c]));
+    const myRoots = e.h.signer.kind === 'root' ? rootSummary(this.d.store, g, st) : undefined;
+    let reached = 0, waiting = 0, inactive = 0, replicated = false;
+    const others = st.exists ? st.currentMembers.filter((u) => u !== this.user.userId) : [];
+    for (const t of targets) {
+      const c = cps.get(t);
+      if (!c) { inactive++; continue; }
+      if (covers(c.body, e, this.d.store, myRoots)) {
+        reached++;
+        const tu = id.devices.get(t)!.userId;
+        if (tu !== this.user.userId || others.length === 0) replicated = true;
+      } else waiting++;
+    }
+    return { saved: true, replicated, reached, waiting, inactive, total: targets.length, deliveredToAll: targets.length > 0 && reached === targets.length };
+  }
+
+  /** S5/S7: mando nella casella di un altro dispositivo ciò che il suo riepilogo mostra che gli manca */
+  help(g: string): number {
+    const st = this.st(g);
+    if (!st.exists) return 0;
+    const id = this.ident();
+    let sent = 0;
+    const cg = findCreateGroup(this.d.store, g)!;
+    const mine = [cg, ...[...this.d.store.values()].filter((e) => e.h.groupId === g && st.events.get(e.id)?.status === 'evaluated')];
+    const rank = (e: Ev) => (e === cg ? 0 : e.h.family === 'registry' ? 1 : 2);
+    mine.sort((a, b) => rank(a) - rank(b) || (a.id < b.id ? -1 : 1));
+    const myRoots = rootSummary(this.d.store, g, st);
+    const mineId: Record<string, Ev[]> = {};
+    for (const u of new Set<string>([st.owner!, ...[...st.seats.values()].map((x) => x.holder).filter((x): x is string => !!x)]))
+      mineId[u] = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === u).sort((a, b) => (a.id < b.id ? -1 : 1));
+    for (const r of this.relaysOf(g)) {
+      const s = this.sess(r);
+      if (!s.ok(g)) continue;
+      for (const c of this.validCps(g)) {
+        // rispondo solo a chi, secondo il MIO registro, è un dispositivo attivo di un membro attuale
+        const dv = id.devices.get(c.device);
+        if (!dv || id.access(c.device) !== 'active' || !st.currentMembers.includes(dv.userId)) continue;
+        // elenco degli eventi radice troppo lungo per stare nel riepilogo: se il suo conto è diverso dal mio, gli mando i miei (una volta)
+        const longRoots = !c.body.roots.ids;
+        const key = (e: Ev) => (longRoots && !signerDevice(e) && e !== cg ? `${c.device}|radici|${e.id}` : `${c.device}|${c.counter}|${e.id}`);
+        const todo = mine.filter((e) => {
+          if (covers(c.body, e, this.d.store, myRoots)) return false;
+          // gli manca il testo e non l'ho nemmeno io: non c'è nulla da rispedire
+          if (e.h.erasableHash !== undefined && e.erasable === undefined) return false;
+          // il suo riepilogo è più vecchio dell'evento: non dice che gli manca, dice solo che non si è ancora collegato.
+          // Mando solo ciò che gli manca ANCHE DOPO essersi collegato (busta scaduta, senza wrap per lui, o nascosta dal relay).
+          if (c.at <= (this.avail.get(e.id) ?? 0)) return false;
+          if (this.outboxHas(e) && !this.avail.has(e.id)) return false; // mio e non ancora pubblicato: prima lo pubblico
+          return !this.helped.has(key(e));
+        });
+        // identità: se il suo riepilogo di una catena è diverso dal mio, gli mando gli eventi d'identità che ho (per esempio un blocco che il relay nasconde)
+        for (const u of Object.keys(mineId)) {
+          const his = c.body.identity[u];
+          if (st.exists && c.body.hasCreateGroup && his && his.count === mineId[u].length && his.hash === H('ids', ...mineId[u].map((e) => e.id))) continue;
+          for (const e of mineId[u]) if (!this.helped.has(`${c.device}|id|${e.id}`)) todo.unshift(e);
+        }
+        if (!todo.length) continue;
+        if (!r.reserve(s, c.device, c.counter).ok) continue; // sta già rispondendo un altro: aspetto
+        for (const e of todo) {
+          if (!r.postMailbox(s, c.device, this.envelope(g, e, [c.device])).ok) break;
+          this.helped.add(e.h.family === 'identity' ? `${c.device}|id|${e.id}` : key(e)); sent++;
+        }
+      }
+    }
+    return sent;
+  }
+
+  /** un giro completo, come fa l'app quando si collega */
+  sync(g: string) { this.pull(g); this.push(g); this.publishCheckpoint(g); this.help(g); this.checkList(g); this.pull(g); this.publishCheckpoint(g); }
+
+  /** S7: quanto posso fidarmi di avere tutto. Mai "completo". */
+  historyStatus(g: string): HistoryStatus {
+    const st = this.st(g);
+    const id = this.ident();
+    const sources = this.validCps(g).filter((c) => { const u = id.devices.get(c.device)?.userId; return u !== undefined && u !== this.user.userId; });
+    if (!sources.length) return 'non verificabile, nessuna fonte';
+    const pending = [...st.events.values()].some((v) => v.status === 'pending');
+    const unknownHead = sources.some((c) => (!st.exists && c.body.hasCreateGroup) || Object.values(c.body.heads).some((hs) => hs.some((h) => !this.d.store.has(h))) || (c.body.roots.ids ?? []).some((h) => !this.d.store.has(h)));
+    const noText = [...this.d.store.values()].some((e) => e.h.groupId === g && e.h.erasableHash !== undefined && e.erasable === undefined);
+    if (!st.exists || st.knownGaps.length || pending || unknownHead || noText) return 'con lacune note';
+    const n = new Set(sources.map((c) => id.devices.get(c.device)!.userId)).size;
+    return n === 1 ? 'allineato a una sola fonte' : `allineato a ${n} fonti`;
+  }
+
+  // ------------------------------------------------------------------ S1 lista d'accesso (client del proprietario)
+  /** la lista ricavata dal MIO registro: chi occupa un posto nel punto più recente */
+  private wantedUsers(st: GroupState): string[] { return [...new Set([...st.seats.values()].map((s) => s.holder).filter((u): u is string => !!u))].sort(); }
+  /** Pubblica la lista. Una lista che TOGLIE utenti parte solo con una conferma esplicita del proprietario. */
+  publishList(g: string, o: { confirmRemovals?: boolean; root?: User; counter?: number; users?: string[] } = {}): { ok: boolean; why?: string } {
+    const st = this.st(g);
+    let all = true;
+    let why: string | undefined;
+    for (const r of this.relaysOf(g)) {
+      const cur = r.list(g);
+      const users = o.users ?? this.wantedUsers(st);
+      if (cur && cur.users.some((u) => !users.includes(u)) && !o.confirmRemovals) { this.alert('la lista corretta toglierebbe utenti: serve la conferma del proprietario'); all = false; why = 'serve conferma'; continue; }
+      const cg = findCreateGroup(this.d.store, g);
+      const l: AccessList = {
+        groupId: g, relayId: r.id, users, counter: o.counter ?? (cur ? cur.counter + 1 : 0), prevHash: cur ? listHash(cur) : null, fromLink: st.path[st.path.length - 1],
+        signer: o.root ? { kind: 'root', userId: o.root.userId, rootPub: o.root.rootPub } : { kind: 'device', deviceId: this.me }, sig: '',
+      };
+      if (!cur && cg) l.card = { creator: st.owner!, createGroupId: cg.id };
+      l.sig = o.root ? o.root.rootSignRaw(listHash(l)) : this.d.signRaw(listHash(l));
+      const res = r.publishList(l, cur ? [] : [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId));
+      if (!res.ok) { all = false; why = res.why; } else { r.admitted(g); this.listSeen.set(r.id + '|' + g, l.counter); }
+    }
+    return { ok: all, why };
+  }
+  /** Cosa cambierebbe sul relay pubblicando ora la lista ricavata dal mio registro: l'app lo mostra al proprietario prima di chiedere conferma (per esempio subito dopo un blocco). */
+  listDiff(g: string): { entering: string[]; leaving: string[] } {
+    const want = this.wantedUsers(this.st(g));
+    const entering = new Set<string>(), leaving = new Set<string>();
+    for (const r of this.relaysOf(g)) {
+      const cur = r.list(g)?.users ?? [];
+      for (const u of want) if (!cur.includes(u)) entering.add(u);
+      for (const u of cur) if (!want.includes(u)) leaving.add(u);
+    }
+    return { entering: [...entering].sort(), leaving: [...leaving].sort() };
+  }
+  /** S8, aiuto alla decisione prima di togliere il relay vecchio: chi ha un riepilogo valido sul vecchio ne ha uno anche sul nuovo? */
+  migration(g: string, oldId: string, newId: string): { device: Hash; moved: boolean }[] {
+    const o = this.net.get(oldId), n = this.net.get(newId);
+    if (!o || !n) return [];
+    const onNew = new Set(n.checkpoints(this.sess(n), g).map((c) => c.device));
+    const active = new Set(this.recipients(g));
+    return o.checkpoints(this.sess(o), g).filter((c) => active.has(c.device)).map((c) => ({ device: c.device, moved: onNew.has(c.device) })).sort((a, b) => (a.device < b.device ? -1 : 1));
+  }
+  /** Chi ha già il gruppo usa i relay di un invito solo per farsi trovare e ricevere eventi; l'invito deve venire da un dispositivo attivo di un membro attuale secondo il MIO registro. */
+  followInvite(inv: Invite): boolean {
+    const st = this.st(inv.groupId), id = this.ident();
+    const dv = id.devices.get(inv.signer);
+    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now) return false;
+    this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
+    return true;
+  }
+  /** A ogni sincronizzazione: la lista del relay corrisponde al registro? Si avvisa, senza cambiare comportamento. */
+  checkList(g: string) {
+    const st = this.st(g);
+    if (!st.exists) return;
+    const iAmOwnerMain = this.user.userId === st.owner && this.ident().devices.get(this.me)?.role === 'principal' && this.ident().access(this.me) === 'active';
+    for (const r of this.relaysOf(g)) {
+      const l = r.list(g);
+      if (!l) {
+        // il relay ha perso tutto (o è nuovo): il telefono del proprietario rimette scheda e lista
+        if (iAmOwnerMain && !st.knownGaps.length) { this.alert(`il relay ${r.id} non ha più la lista d'accesso: ripubblicata`); this.publishList(g); }
+        continue;
+      }
+      const k = r.id + '|' + g;
+      const seen = this.listSeen.get(k);
+      let wrong = false;
+      if (seen !== undefined && l.counter < seen) { this.alert(`il relay ${r.id} è tornato a una lista vecchia`); wrong = true; }
+      else this.listSeen.set(k, l.counter);
+      const view = st.events.get(l.fromLink);
+      if (!st.path.includes(l.fromLink)) { if (view) { this.alert('la lista d\'accesso è ricavata da un ramo nullo o senza effetto del registro'); wrong = true; } }
+      else {
+        const at = st.holdersAt(l.fromLink, [...st.seats.keys()]).map((x) => x[1]).filter((u): u is string => !!u).sort();
+        if (canon(at) !== canon([...l.users].sort())) { this.alert('la lista d\'accesso non coincide con i membri del registro'); wrong = true; }
+      }
+      const want = this.wantedUsers(st);
+      if (canon(want) !== canon([...l.users].sort())) wrong = true;
+      // il client del proprietario rimette la lista giusta appena si collega, ma non toglie mai utenti da solo
+      if (wrong && iAmOwnerMain && !st.knownGaps.length) {
+        const res = this.publishList(g);
+        if (!res.ok && res.why !== 'serve conferma') this.alert('non riesco a ripubblicare la lista: serve la radice (24 parole)');
+      }
+    }
+  }
+
+  // ------------------------------------------------------------------ S8 inviti
+  invite(g: string, days = 7): Invite {
+    const st = this.st(g);
+    const i: Invite = { groupId: g, relays: st.relays.slice(), controlHead: st.path[st.path.length - 1], id: this.net.nonce(), expiresAt: this.net.clock.now + days * DAY, signer: this.me, sig: '' };
+    i.sig = this.d.signRaw(inviteMsg(i));
+    return i;
+  }
+  /** codice breve che il nuovo arrivato legge sul proprio schermo e il proprietario confronta */
+  get code() { return H('code', this.user.userId).slice(0, 6); }
+  requestEntry(inv: Invite): { ok: boolean; why?: string } {
+    this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
+    const chain = [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId);
+    let out: { ok: boolean; why?: string } = { ok: false, why: 'nessun relay raggiungibile' };
+    for (const id of inv.relays) { const r = this.net.get(id); if (r) out = r.requestEntry(inv, this.me, chain, this.code); }
+    return out;
+  }
+  pendingRequests(g: string): EntryRequest[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)); }
+  /** il proprietario ammette: firma l'AddMember e pubblica la nuova lista */
+  admit(g: string, req: EntryRequest, memberId: string, newcomer: User) {
+    for (const r of this.relaysOf(g)) for (const e of r.identityOf(req.userId)) this.d.add(e);
+    this.d.addMember(g, memberId, newcomer);
+    this.publishList(g);
+    this.push(g);
+  }
+  /** un membro non firma né pubblica nulla finché non ha valutato il proprio AddMember efficace */
+  canSign(g: string): boolean { const st = this.st(g); return st.exists && st.currentMembers.includes(this.user.userId) && !this.noSign.has(g) && st.toUpdate.length === 0; }
+
+  // ------------------------------------------------------------------ S9 manifest
+  /** dopo la validazione, ogni voce di un manifest finisce in una di tre scatole */
+  groupKind(g: string): 'gruppo attuale' | 'gruppo passato' | 'indizio scaduto' {
+    const st = this.st(g);
+    if (!st.exists) return 'indizio scaduto';
+    return st.currentMembers.includes(this.user.userId) ? 'gruppo attuale' : 'gruppo passato';
+  }
+  writeManifest(groups: string[]) {
+    const id = this.ident();
+    const own = [...id.devices.values()].filter((x) => x.userId === this.user.userId && id.access(x.deviceId) === 'active').map((x) => x.deviceId);
+    const m: Manifest = {
+      user: this.user.userId, device: this.me, counter: ++this.manifestCounter, writtenAt: this.net.clock.now,
+      groups: groups.map((g) => ({ groupId: g, relays: this.st(g).exists ? this.st(g).relays.slice() : (this.hints.get(g) ?? []) })), recipients: [...own, 'recovery:' + this.user.userId],
+    };
+    const where = new Set<string>([...this.net.bootstrap, ...m.groups.flatMap((x) => x.relays)]);
+    const out: Record<string, boolean> = {};
+    for (const rid of where) {
+      const r = this.net.get(rid);
+      if (!r) continue;
+      for (const e of this.d.store.values()) if (e.h.family === 'identity' && e.h.groupId === this.user.userId) r.depositIdentity(e);
+      const nonce = this.net.nonce();
+      out[rid] = r.putManifest(m, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) }).ok;
+    }
+    return out;
+  }
+}
+
+/**
+ * Installazione nuova con le sole 24 parole (§13): stessa identità, dispositivo NUOVO. Legge catena d'identità e manifest
+ * dai relay che riesce a raggiungere (elenco iniziale + indirizzi che l'utente si era annotato). I gruppi trovati sono indizi.
+ */
+export function recoverWithWords(user: User, net: Net, extraRelays: string[] = []): { phone: Phone; groups: string[] } {
+  const d = user.addDevice();
+  const phone = new Phone(d, net);
+  for (const rid of new Set([...net.bootstrap, ...extraRelays])) { const r = net.get(rid); if (r) for (const e of r.identityOf(user.userId)) d.add(e); }
+  const found = readManifestsWithWords(user, net, extraRelays);
+  for (const [g, relays] of found) phone.hints.set(g, relays);
+  return { phone, groups: [...found.keys()].sort() };
+}
+
+/** Recupero con le sole 24 parole (§13): l'unione dei manifest trovati sui relay raggiungibili. Ogni voce è solo un indizio. */
+export function readManifestsWithWords(user: User, net: Net, extraRelays: string[] = []): Map<string, string[]> {
+  const groups = new Map<string, string[]>();
+  for (const rid of new Set([...net.bootstrap, ...extraRelays])) {
+    const r = net.get(rid);
+    if (!r) continue;
+    const nonce = net.nonce();
+    for (const m of r.manifests(user.userId, { rootPub: user.rootPub, nonce, sig: user.rootSignRaw(H('challenge', r.id, nonce)) }))
+      for (const gr of m.groups) groups.set(gr.groupId, [...new Set([...(groups.get(gr.groupId) ?? []), ...gr.relays])]);
+  }
+  return groups;
+}

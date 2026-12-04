@@ -79,7 +79,7 @@ Client in TypeScript, React e Capacitor, con SQLite e libsodium. Il nucleo delle
 
 **Non è una dimostrazione, ma non è solo carta.** Le regole su identità, registro, membri, voci in sospeso, spese, pagamenti e chat esistono come **programma**, e un **simulatore** le fa "giocare" su decine di migliaia di storie casuali, con un avversario che nasconde ciò che sa, si contraddice, pubblica in ritardo e ruba telefoni. Ogni difetto trovato diventa un test fisso. Cosa ha trovato è raccontato senza gergo in [SIMULATORE_RISULTATI.md](SIMULATORE_RISULTATI.md).
 
-Cosa manca: il simulatore non copre ancora la consegna (relay, buste, inviti); le due regole sui posti descritte sopra ("chi", non solo "quale posto") sono provate a caso ma non ancora attaccate da un revisore; e prima di gestire soldi veri serve un audit crittografico indipendente. Dopo vengono il relay, la chatboard e l'app delle spese.
+Cosa manca: la consegna (relay, buste, inviti, recupero) è provata contro un relay finto con il tempo simulato, non ancora contro un relay vero né con la cifratura vera; le due regole sui posti descritte sopra ("chi", non solo "quale posto") sono provate a caso ma non ancora attaccate da un revisore; e prima di gestire soldi veri serve un audit crittografico indipendente. Dopo vengono il relay, la chatboard e l'app delle spese.
 
 Se ti chiedi perché tutta questa fatica invece di un normale server con un database: [PRO_E_CONTRO.md](PRO_E_CONTRO.md).
 

@@ -163,7 +163,7 @@ Un esempio. Anna è la proprietaria; le rubano un telefono. Il ladro, dal telefo
 - Un ladro con il telefono sbloccato può scrivere a tuo nome e leggere ciò che arriva finché non lo blocchi (vedi sopra).
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
 - Dopo il furto di un telefono del proprietario, alcune decisioni e alcune spese scritte in quei giorni vanno rifatte a mano (vedi il riquadro sopra). L'app le mostra, ma serve una persona.
-- Le regole su dispositivi e gruppi sono provate da un simulatore, non dimostrate; quelle sul collegamento al relay non ancora.
+- Le regole su dispositivi e gruppi sono provate da un simulatore, non dimostrate; quelle sul collegamento al relay sono provate contro un relay finto, non ancora contro uno vero.
 
 ## Per approfondire
 
