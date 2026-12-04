@@ -139,6 +139,12 @@ export class VirtualRelay {
     if (!verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig)) return false;
     return !!this.s.lists.get(groupId)?.users.includes(d.userId);
   }
+  /** dispositivo attivo che il relay conosce e che ha firmato la challenge, a prescindere dalle liste */
+  knownDevice(deviceId: Hash, proof: { nonce: string; sig: string }): boolean {
+    const id = this.ident();
+    const d = id.devices.get(deviceId);
+    return !!d && id.access(deviceId) === 'active' && verify(d.signPub, H('challenge', this.id, proof.nonce), proof.sig);
+  }
   list(groupId: string): AccessList | undefined { return this.s.lists.get(groupId); }
   card(groupId: string) { return this.s.cards.get(groupId); }
 
@@ -277,7 +283,9 @@ export class VirtualRelay {
     if (r && r.user === me) r.last = this.clock.now;
     return { ok: true };
   }
+  /** La propria casella si può sempre svuotare, anche se non si è più in nessuna lista: è così che arriva l'avviso di rimozione. */
   takeMailbox(session: Session): Envelope[] {
+    if (!session.known()) return [];
     const box = this.s.mailboxes.get(session.deviceId) ?? [];
     this.s.mailboxes.delete(session.deviceId);
     for (const x of box) { const k = `${x.from}|${session.deviceId}`; this.s.mailboxUsed.set(k, Math.max(0, (this.s.mailboxUsed.get(k) ?? 0) - x.bytes)); }
@@ -336,7 +344,7 @@ export class VirtualRelay {
     const nonce = `${this.id}/${this.clock.now}/${Math.floor(this.epochN)}/${deviceId.slice(0, 6)}`;
     const proof = { nonce, sig: sign(H('challenge', this.id, nonce)) };
     const relay = this;
-    return { deviceId, proof, ok: (g) => relay.admits(deviceId, g, proof), any: () => [...relay.s.lists.keys()].some((g) => relay.admits(deviceId, g, proof)) };
+    return { deviceId, proof, ok: (g) => relay.admits(deviceId, g, proof), known: () => relay.knownDevice(deviceId, proof), any: () => [...relay.s.lists.keys()].some((g) => relay.admits(deviceId, g, proof)) };
   }
 }
-export interface Session { deviceId: Hash; proof: { nonce: string; sig: string }; ok(groupId: string): boolean; any(): boolean }
+export interface Session { deviceId: Hash; proof: { nonce: string; sig: string }; ok(groupId: string): boolean; any(): boolean; known(): boolean }

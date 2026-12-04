@@ -53,9 +53,9 @@ describe('T01 installazione vuota, sole 24 parole, gruppo su un relay fuori dall
     c2.d.add(...t.c1.store.values()); // ha anche un backup dei vecchi dati
     giro([c2], t.g, 1); giro([c2], 'gruppo-fantasma', 1);
     expect(c2.groupKind('gruppo-fantasma')).toBe('indizio scaduto');
-    // nessuno cifra più nulla per lei, quindi della rimozione sa solo che il relay non la fa entrare
-    expect(c2.alerts.some((a) => a.startsWith('accesso negato da relay-1'))).toBe(true);
-    c2.d.add(rimozione); // quando un membro le fa avere l'evento (o lo trova in un backup più recente)
+    // il vecchio telefono aveva ricevuto l'avviso di rimozione in casella, e il backup lo contiene
+    expect(t.c1.store.has(rimozione.id)).toBe(true);
+    expect(c2.alerts).toContain('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
     expect(c2.groupKind(t.g)).toBe('gruppo passato'); // ne è uscita: resta consultabile
     c2.writeManifest(groups.filter((g) => c2.groupKind(g) === 'gruppo attuale')); // riscrive il manifest con i soli gruppi attuali
     const dopo = t.boot.manifests(t.carla.userId, { deviceId: c2.me, nonce: 'n', sig: c2.d.signRaw(H('challenge', 'boot', 'n')) }).find((m) => m.device === c2.me)!;

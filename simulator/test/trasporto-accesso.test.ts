@@ -315,3 +315,41 @@ describe('T35 cambio di relay con un telefono che resta indietro (S7, S8)', () =
     expect(t.b1.store.get(e.id)?.erasable).toBe('rieccomi');
   });
 });
+
+describe('T91 avviso di rimozione: chi viene tolto riceve un\'ultima busta (S1, S7)', () => {
+  test('Carla viene rimossa mentre ha il telefono spento: al rientro il relay non la fa entrare, ma in casella trova il perché', () => {
+    const t = rete();
+    const ultima = t.b1.msg(t.g, 'scritto mentre Carla era ancora nel gruppo e offline');
+    giro([t.pa1, t.pb1, t.pa1], t.g, 2);
+    t.a1.removeMember(t.g, 'mC');
+    expect(t.pa1.publishList(t.g, { confirmRemovals: true }).ok).toBe(true);
+    const dopo = t.b1.msg(t.g, 'scritto dopo la rimozione');
+    giro([t.pa1, t.pb1], t.g, 2);
+    t.net.clock.advance(30 * DAY);
+    t.pc1.sync(t.g);
+    expect(sess(t, t.c1).ok(t.g)).toBe(false);
+    const st = t.pc1.st(t.g);
+    expect(st.currentMembers).not.toContain(t.carla.userId); // il suo registro ora dice che è uscita
+    expect(t.pc1.groupKind(t.g)).toBe('gruppo passato');
+    expect(t.pc1.alerts).toContain('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
+    expect(t.pc1.canSign(t.g)).toBe(false);
+    expect(st.knownGaps).toEqual([]);
+    expect([...st.events.values()].filter((v) => v.status === 'pending')).toEqual([]);
+    expect(t.c1.store.get(ultima.id)?.erasable).toBe('scritto mentre Carla era ancora nel gruppo e offline'); // ciò che serviva a capire la rimozione
+    expect(t.c1.store.has(dopo.id)).toBe(false); // nulla di ciò che è stato scritto dopo
+  });
+
+  test('all\'intruso fatto entrare da un ladro non si manda nessun avviso: per il registro non è mai stato membro', () => {
+    const t = rete();
+    const ultimoBuono = t.a2.msg(t.g, 'ultimo vero');
+    giro(t.all, t.g, 2);
+    const mallory = t.w.user('mallory'); const m1 = mallory.addDevice(); ownChain(t.w, m1);
+    t.a2.add(m1.addDeviceEvent);
+    t.a2.addMember(t.g, 'mX', mallory);
+    t.pa2.publishList(t.g); t.pa2.push(t.g);
+    t.pa1.sync(t.g);
+    t.anna.block(t.a2, { [t.g]: ultimoBuono.id }, t.a1);
+    expect(t.pa1.publishList(t.g, { confirmRemovals: true }).ok).toBe(true);
+    expect(t.r1.mailboxSize(m1.deviceId)).toBe(0);
+  });
+});

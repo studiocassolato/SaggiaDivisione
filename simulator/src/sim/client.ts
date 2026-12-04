@@ -206,7 +206,14 @@ export class Phone {
     this.syncIdentity(g);
     for (const r of this.relaysOf(g)) {
       const s = this.sess(r);
-      if (!s.ok(g)) { this.alert(`accesso negato da ${r.id}: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro`); continue; }
+      if (!s.ok(g)) {
+        // fuori dalla lista posso ancora svuotare la mia casella: se sono stato rimosso, lì c'è l'avviso
+        for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
+        const st = this.st(g);
+        if (st.exists && !st.currentMembers.includes(this.user.userId)) this.alert('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
+        else this.alert(`accesso negato da ${r.id}: potresti essere stato spostato o rimosso, chiedi un nuovo invito a un membro`);
+        continue;
+      }
       const ck = r.id + '|' + g;
       let res = r.read(s, g, this.cursors.get(ck));
       if (res.ok && res.reset) { this.resets++; this.cursors.delete(ck); res = r.read(s, g); } // rileggo da zero: i doppioni si riconoscono dall'eventId
@@ -374,10 +381,39 @@ export class Phone {
       };
       if (!cur && cg) l.card = { creator: st.owner!, createGroupId: cg.id };
       l.sig = o.root ? o.root.rootSignRaw(listHash(l)) : this.d.signRaw(listHash(l));
+      if (cur) this.farewell(g, r, cur.users.filter((u) => !users.includes(u)));
       const res = r.publishList(l, cur ? [] : [...this.d.store.values()].filter((e) => e.h.family === 'identity' && e.h.groupId === this.user.userId));
       if (!res.ok) { all = false; why = res.why; } else { r.admitted(g); this.listSeen.set(r.id + '|' + g, l.counter); }
     }
     return { ok: all, why };
+  }
+  /**
+   * Avviso di rimozione: PRIMA di pubblicare una lista che toglie qualcuno, gli lascio in casella il registro fino al punto
+   * in cui esce (con ciò che serve a valutarlo), cifrato per i suoi dispositivi attivi. È l'ultima busta che riceve.
+   * Vale solo per chi, secondo il MIO registro, è stato davvero membro: a un intruso aggiunto da un ladro non mando nulla.
+   */
+  private farewell(g: string, r: VirtualRelay, leaving: string[]) {
+    const st = this.st(g);
+    if (!st.exists || !leaving.length) return;
+    const s = this.sess(r);
+    if (!s.ok(g)) return;
+    const id = this.ident();
+    const tip = st.path[st.path.length - 1];
+    const need = new Set<Hash>([...st.past(tip), tip]);
+    const cg = findCreateGroup(this.d.store, g);
+    const evs = [...this.d.store.values()].filter((e) => need.has(e.id) || e === cg);
+    const cps = new Map(this.validCps(g).map((c) => [c.device, c]));
+    for (const u of leaving) {
+      if (st.currentMembers.includes(u) || !st.intervals.some((i) => i.user === u)) continue;
+      for (const dv of id.devices.values()) {
+        if (dv.userId !== u || id.access(dv.deviceId) !== 'active') continue;
+        const c = cps.get(dv.deviceId);
+        for (const e of evs) {
+          if (c && covers(c.body, e, this.d.store)) continue;
+          r.postMailbox(s, dv.deviceId, this.envelope(g, e, [dv.deviceId]));
+        }
+      }
+    }
   }
   /** Cosa cambierebbe sul relay pubblicando ora la lista ricavata dal mio registro: l'app lo mostra al proprietario prima di chiedere conferma (per esempio subito dopo un blocco). */
   listDiff(g: string): { entering: string[]; leaving: string[] } {
