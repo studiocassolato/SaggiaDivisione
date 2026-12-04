@@ -109,7 +109,7 @@ Quando si blocca un telefono si indica "fidatevi fino a qui" (la frontiera). Se 
 
 ## 6. Punti in cui il testo non diceva cosa fare
 
-Per scrivere il programma ho dovuto decidere. La 0.6 li fissa tutti nel testo (PROTOCOL.md §19.1), con queste scelte:
+Per scrivere il programma ho dovuto decidere. La 0.6 li fissa tutti nel testo (ognuno nel punto di PROTOCOL.md che lo riguarda), con queste scelte:
 
 | # | Punto vago | Scelta, ora nel protocollo |
 |---|---|---|

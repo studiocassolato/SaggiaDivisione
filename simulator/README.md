@@ -16,7 +16,7 @@ npm run fuzz      # 20.000 partite a caso per tipo (circa 10 minuti)
 npm run typecheck
 ```
 
-Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per riprovare il vecchio spareggio del registro della 0.5, quello con il difetto R1: `FUZZ_C3=spec npm run fuzz`. Quando una partita rompe una regola, il programma stampa la partita più corta che la rompe ancora, mossa per mossa.
+Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il difetto R1 con lo spareggio che lo causava: `FUZZ_C3=spec npm run fuzz`. Quando una partita rompe una regola, il programma stampa la partita più corta che la rompe ancora, mossa per mossa.
 
 ## Com'è fatto
 
@@ -27,7 +27,7 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per riprovare i
 | `src/sim/story.ts` | Le partite a caso: spese, modifiche, pagamenti, messaggi, uscite, mosse del proprietario, furti, mosse del ladro (voci nascoste, vecchi riferimenti, catene biforcate, anelli nel registro), blocchi con e senza frontiera |
 | `src/sim/invariants.ts` | Le regole d'oro controllate alla fine di ogni partita |
 | `test/catalogo-*.test.ts` | Gli scenari del catalogo §17.1 come test fissi |
-| `test/trovati.test.ts` | Il difetto R1 trovato nella 0.5, con la vecchia regola e con la nuova |
+| `test/trovati.test.ts` | Il difetto R1 del registro: lo scenario, con lo spareggio che lo causava e con la regola in vigore |
 | `test/attacco-regola.test.ts` | Giro di attacco sulla regola nuova del registro ("chi sapeva viene dopo") |
 | `test/attacco-conseguenze.test.ts` | Giro di attacco sulle conseguenze: soldi e membri dopo il blocco di un telefono rubato |
 | `test/da-fare.test.ts` | Gli scenari del catalogo non ancora coperti |

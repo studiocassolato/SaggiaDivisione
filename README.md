@@ -2,7 +2,7 @@
 
 SaggiaDivisione è un progetto per **dividere le spese con gli amici senza un server centrale**: ogni telefono tiene la propria copia dei conti, funziona anche senza rete, e le copie si allineano tra loro quando si ricollegano. Sì, serve anche per lo spritz.
 
-> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.6: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali, e la 0.6 corregge i difetti che il simulatore ha trovato. La parte sulla consegna dei messaggi non è ancora provata, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
+> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.6: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali. La parte sulla consegna dei messaggi non è ancora provata, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
 
 ## L'idea in tre righe
 
@@ -52,7 +52,7 @@ reviews/
 
 - **[PROTOCOL.md](docs/PROTOCOL.md)** è la fonte delle regole. Se un altro documento dice una cosa diversa, ha ragione questo.
 - **[REGOLE_CONSOLIDATE.md](docs/REGOLE_CONSOLIDATE.md)** è un elenco di lavoro, una regola per riga: serve a chi deve cercare difetti e a chi scriverà i test. Per ogni gruppo di regole dice se è eseguito dal simulatore o ancora solo su carta.
-- **[reviews/](reviews/)** conserva le revisioni esterne così come sono arrivate, e accanto a ognuna il documento con le decisioni prese.
+- **[reviews/](reviews/)** e **[SIMULATORE_RISULTATI.md](docs/SIMULATORE_RISULTATI.md)** sono la storia del progetto: le revisioni esterne con le decisioni prese, e ciò che il simulatore ha trovato. Gli altri documenti descrivono solo le regole in vigore.
 
 ## Le scelte di fondo
 
@@ -64,7 +64,7 @@ reviews/
 ## Cosa viene dopo
 
 1. ~~Scrivere le regole come programma (TypeScript), senza interfaccia.~~ Fatto per le regole; manca il trasporto.
-2. ~~Un **simulatore** che le mette alla prova su migliaia di storie casuali, con un avversario che imbroglia.~~ Fatto per identità, gruppi, spese e chat: ha portato alla bozza 0.6. Va esteso a relay e consegne (21 scenari).
+2. ~~Un **simulatore** che le mette alla prova su migliaia di storie casuali, con un avversario che imbroglia.~~ Fatto per identità, gruppi, spese e chat. Va esteso a relay e consegne (21 scenari).
 3. Il relay in Docker.
 4. Una chatboard come primo prototipo.
 5. L'app delle spese.

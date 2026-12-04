@@ -1,6 +1,6 @@
 # Come funziona l'autenticazione, spiegata semplice
 
-*Guida introduttiva · aggiornata alla bozza 0.6 · 4 dicembre 2026*
+*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
 
 > **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.6 descrive in modo tecnico (§5, §6, §10, §12, §13). Le regole su dispositivi, blocchi e gruppi sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, furti compresi ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione; la parte sul collegamento al relay non è ancora provata, e manca un controllo indipendente della crittografia.
 
@@ -32,7 +32,7 @@ Perché un timbro per dispositivo e non uno solo? Perché se ti rubano il telefo
 
 **Per aggiungere un dispositivo o per bloccarne uno servono le 24 parole. Sempre.** Nessun telefono, da solo, può farlo.
 
-Nella versione precedente un telefono "principale" poteva aggiungere e bloccare altri dispositivi. Era comodo, ma voleva dire che un ladro con il tuo telefono sbloccato poteva aggiungere un dispositivo suo o chiudere fuori i tuoi. Le regole per impedirlo erano diventate tante e complicate, e a ogni prova ne saltava una. Ora la regola è una sola, e si capisce in una riga.
+Perché così rigido? Se un telefono potesse aggiungere o bloccare altri dispositivi, un ladro con il tuo telefono sbloccato potrebbe aggiungere un dispositivo suo o chiudere fuori i tuoi. Con una regola sola, che si capisce in una riga, questo non può succedere.
 
 Il prezzo: il foglio con le parole ti serve qualche volta in più. In pratica quando compri un telefono nuovo e quando ne perdi uno.
 
@@ -133,7 +133,7 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 
 Un esempio. Anna è la proprietaria; le rubano un telefono. Il ladro, dal telefono rubato, mette uno sconosciuto, Sam, al posto di Bruno. Anna se ne accorge, toglie Sam, e poi blocca il telefono rubato indicando fin dove le sue righe erano buone.
 
-- **Torna a posto da solo:** le mosse del ladro spariscono dagli effetti. Bruno è di nuovo al suo posto. Le decisioni che Anna aveva preso prima e durante il furto restano tutte valide e in ordine: nessuna "scavalca" o annulla le altre. (Nella versione precedente delle regole qui c'era un difetto serio, trovato dal simulatore: il gruppo poteva ritrovarsi senza membri.)
+- **Torna a posto da solo:** le mosse del ladro spariscono dagli effetti. Bruno è di nuovo al suo posto. Le decisioni che Anna aveva preso prima e durante il furto restano tutte valide e in ordine: nessuna "scavalca" o annulla le altre.
 - **Non colpisce la persona sbagliata:** la decisione "tolgo Sam" resta scritta, ma ora su quel posto c'è Bruno, non Sam. Ogni decisione ricorda **chi** voleva togliere: non trova Sam e non fa nulla. Bruno resta.
 - **Va ricontrollato a mano:** ciò che è stato scritto *guardando il mondo del ladro* può non avere più senso. L'app mostra ad Anna le sue decisioni rimaste senza effetto, e ai membri le spese scritte in quei giorni su posti che nel frattempo erano stati scambiati: sono fuori dai conti con l'avviso "i posti sono cambiati" e basta riscriverle. Niente passa in silenzio a un'altra persona.
 
@@ -149,7 +149,7 @@ Un esempio. Anna è la proprietaria; le rubano un telefono. Il ladro, dal telefo
 | Nessuna password, solo chiavi | Non c'è un archivio di password da rubare | Se perdi le 24 parole e tutti i dispositivi, nessuno può "reimpostarti" l'accesso |
 | Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va aggiunto una volta |
 | La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per aggiungere o bloccare serve ritrovare il foglio con le parole |
-| Solo le 24 parole aggiungono e bloccano dispositivi | Una regola sola, che un ladro non può aggirare. Le regole precedenti, con telefoni che ne comandavano altri, cedevano a ogni prova | Meno comodità: niente blocco "al volo" da un altro telefono senza il foglio |
+| Solo le 24 parole aggiungono e bloccano dispositivi | Una regola sola, che un ladro non può aggirare. Se un telefono potesse comandarne altri, servirebbero molte regole in più, difficili da far reggere | Meno comodità: niente blocco "al volo" da un altro telefono senza il foglio |
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
 | La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
 | Il relay conosce i membri dei gruppi | Molto più semplice | Chi gestisce il relay sa chi parla con chi, non cosa dice |
