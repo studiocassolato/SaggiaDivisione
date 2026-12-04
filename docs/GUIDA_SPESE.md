@@ -82,13 +82,13 @@ L'app non decide mai da sola che due righe uguali sono un doppione: due pagament
 
 **Un caso che l'app non può risolvere da sola.** Alice, senza rete, segna "Bob mi ha dato 50 €" sia dal telefono sia dal computer. Sono due righe valide, firmate da chi riceve, e il registro conta 100 € finché qualcuno non interviene. L'app lo mostra a tutti e due come "possibile doppione", e lo tiene in evidenza finché uno dei due non collega le righe, non ne ritira una, o non dice che sono davvero due pagamenti. Il protocollo garantisce che una riga non conti due volte; non può sapere quanti pagamenti sono avvenuti nel mondo reale.
 
-**Se colleghi per sbaglio** due righe che erano pagamenti diversi, non esiste un tasto "scollega": si ritira una delle righe collegate e si riscrive il pagamento che manca.
+**Se colleghi per sbaglio** due righe che erano pagamenti diversi, non esiste un tasto "scollega": si segna di nuovo, a parte, il pagamento che manca.
 
 ### Se un pagamento è stato segnato per errore
 
 I pagamenti non si correggono: si ritirano e si riscrivono. Una delle due persone coinvolte può ritirare il pagamento, tutti ricevono la notifica, e il ritiro è definitivo. Se serviva solo cambiare l'importo, si segna un pagamento nuovo.
 
-Ritirare una riga toglie **solo quella riga**. Esempio: Alice e Bob segnano tutti e due lo stesso pagamento da 50 €; Bob si accorge del doppione e ritira la sua riga nello stesso momento in cui Alice le collega. La riga di Alice continua a contare, e i 50 € restano pagati. Per ritirare un pagamento intero l'app ritira tutte le sue righe e te lo dice.
+Ritirare una riga toglie **solo quella riga**. Esempio: Alice e Bob segnano tutti e due lo stesso pagamento da 50 €; Bob si accorge del doppione e ritira la sua riga nello stesso momento in cui Alice le collega. La riga di Alice continua a contare, e i 50 € restano pagati. Il collegamento fatto da chi riceve resta comunque: due righe dichiarate "lo stesso pagamento" non tornano mai a contare come due. Per ritirare un pagamento intero l'app ritira tutte le sue righe e te lo dice.
 
 ## Chi può correggere una spesa
 
@@ -128,7 +128,7 @@ Lo stesso meccanismo protegge chi perde tutto: le spese sono legate al **posto n
 
 Tre precisazioni:
 
-- **Un posto non sparisce mai.** Se una persona viene rimossa, il suo posto resta con il suo saldo, senza nessuno seduto sopra.
+- **Un posto non sparisce mai.** Se una persona viene rimossa, il suo posto resta con il suo saldo, senza nessuno seduto sopra. Attenzione: non diventa come il posto di Zio Mario. I pagamenti verso un posto rimasto vuoto restano "da confermare" finché qualcuno non torna a occuparlo, altrimenti chiunque potrebbe segnare "ho pagato" a chi è appena stato tolto e azzerare il proprio debito.
 - **Chi esce da solo resta intestatario del posto finché il proprietario non lo libera.** L'app del proprietario glielo propone appena vede l'uscita. Fino a quel momento i pagamenti verso chi è uscito restano "da confermare" e non entrano nei saldi: nessuno può più confermarli al suo posto. È un limite dichiarato della prima versione.
 - **Se qualcuno viene sostituito a torto dal proprietario**, non può annullare la sostituzione da solo: deve chiedere al proprietario di rimetterlo al suo posto. Le sue voci scritte nel frattempo restano visibili, "in sospeso". È un limite del gruppo con un solo proprietario, che può comunque escludere chiunque.
 - **Il proprietario non può farlo per sé stesso.** Se è lui a perdere telefono e parole, vedi più sotto "Se il proprietario perde tutto".
