@@ -2,7 +2,7 @@
 
 SaggiaDivisione è un progetto per **dividere le spese con gli amici senza un server centrale**: ogni telefono tiene la propria copia dei conti, funziona anche senza rete, e le copie si allineano tra loro quando si ricollegano. Sì, serve anche per lo spritz.
 
-> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.7: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali. La parte sulla consegna dei messaggi non è ancora provata, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
+> **A che punto siamo.** In questa repo ci sono la progettazione e un **simulatore** che mette alla prova le regole; l'app non esiste ancora. Il protocollo è alla bozza 0.7: le regole su identità, gruppi, spese e chat sono eseguite e provate su decine di migliaia di storie casuali. La parte sulla consegna dei messaggi è provata contro un relay finto, non ancora contro uno vero, e nulla è stato verificato da un controllo indipendente. Non usarlo per soldi veri.
 
 ## L'idea in tre righe
 
@@ -66,8 +66,8 @@ reviews/
 
 ## Cosa viene dopo
 
-1. ~~Scrivere le regole come programma (TypeScript), senza interfaccia.~~ Fatto per le regole; manca il trasporto.
-2. ~~Un **simulatore** che le mette alla prova su migliaia di storie casuali, con un avversario che imbroglia.~~ Fatto per identità, gruppi, spese e chat. Va esteso a relay e consegne (21 scenari).
+1. ~~Scrivere le regole come programma (TypeScript), senza interfaccia.~~ Fatto.
+2. ~~Un **simulatore** che le mette alla prova su migliaia di storie casuali, con un avversario che imbroglia.~~ Fatto per identità, gruppi, spese, chat e, con un relay finto e il tempo simulato, anche per consegne, inviti, recupero e telefoni che si spengono a metà.
 3. Il relay in Docker.
 4. Una chatboard come primo prototipo.
 5. L'app delle spese.

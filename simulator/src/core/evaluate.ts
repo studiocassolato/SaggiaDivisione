@@ -600,6 +600,14 @@ export function evaluate(all: Iterable<Ev>, groupId: string, opts: EvalOptions =
     views.set(e.id, { id: e.id, status: 'evaluated', user: u, leaveEffective: !!iv });
   }
   for (const iv of intervals) iv.closures.sort();
+  // una frontiera che indica un evento che non possiedo è una lacuna da dichiarare subito, anche se di quel
+  // dispositivo non ho (ancora) nessun altro evento. Solo per chi ha, o ha avuto, un posto nel gruppo (e per il
+  // proprietario): il blocco di un estraneo non deve poter cambiare nulla.
+  {
+    const concerned = new Set<string>(intervals.map((iv) => iv.user));
+    if (owner) concerned.add(owner);
+    for (const d of ident.devices.values()) if (d.blocks.length && concerned.has(d.userId)) acceptedSet(d.deviceId);
+  }
   const leftUsers = new Set<string>();
   for (const iv of intervals) if (iv.end === null && iv.closures.length) leftUsers.add(iv.user);
   const currentMembers = [...finalState.seats.values()].map((s) => s.holder).filter((u): u is string => !!u && !leftUsers.has(u)).sort();
