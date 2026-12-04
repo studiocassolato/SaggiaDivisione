@@ -1,0 +1,144 @@
+// Le "regole d'oro": controlli fatti alla fine di ogni partita.
+// Ognuno restituisce un elenco di violazioni (vuoto = tutto bene).
+import { evalIdentity, evaluate, type GroupState } from '../core/evaluate.js';
+import type { Ev, Hash } from '../core/types.js';
+import { remedy, settle, type Story } from './story.js';
+import { Replica } from './world.js';
+
+function shuffled<T>(xs: T[], seed: number): T[] {
+  const a = xs.slice();
+  let x = seed | 1;
+  for (let i = a.length - 1; i > 0; i--) {
+    x = (x * 1103515245 + 12345) & 0x7fffffff;
+    const j = x % (i + 1);
+    [a[i], a[j]] = [a[j], a[i]];
+  }
+  return a;
+}
+
+export function zeroSum(st: GroupState): string[] {
+  const out: string[] = [];
+  for (const [cur, m] of Object.entries(st.balances)) {
+    let sum = 0n;
+    for (const v of Object.values(m)) sum += BigInt(v);
+    if (sum !== 0n) out.push(`SALDI: la somma in ${cur} è ${sum}, non zero`);
+  }
+  return out;
+}
+
+export function checkStory(s: Story, seed = 1): string[] {
+  const v: string[] = [];
+  const g = s.g;
+
+  // 0. ogni telefono, con la sua vista parziale: i conti tornano e nessun evento è senza stato
+  for (const d of s.devices) {
+    const st = d.state(g);
+    v.push(...zeroSum(st).map((x) => `${d.name} (vista parziale): ${x}`));
+    for (const e of d.store.values()) if (e.h.groupId === g && !st.events.has(e.id)) v.push(`NIENTE SPARISCE: ${d.name} ha perso traccia di ${e.h.type}`);
+  }
+
+  const all = settle(s);
+  const evs = [...all.store.values()];
+  const st = evaluate(evs, g);
+
+  // 1. convergenza: stesso insieme, ordine diverso, stesso stato
+  for (let i = 0; i < 2; i++) if (evaluate(shuffled(evs, seed + i), g).canonical() !== st.canonical()) v.push('CONVERGENZA: stesso insieme di eventi, stati diversi');
+  v.push(...zeroSum(st));
+
+  // 2. niente sparisce: ogni evento onesto è valutato (mai "in attesa" a rete calma) e ha uno stato
+  for (const e of evs) {
+    if (e.h.groupId !== g) continue;
+    const view = st.events.get(e.id);
+    if (!view) { v.push(`NIENTE SPARISCE: ${e.h.type} senza stato`); continue; }
+    if (!s.thiefEvents.has(e.id) && view.status !== 'evaluated') {
+      // un evento onesto può restare in attesa solo se cita (anche indirettamente) qualcosa che il ladro non ha mai pubblicato
+      v.push(`NIENTE SPARISCE: evento onesto ${e.h.type} ${view.status} (${view.why})`);
+    }
+  }
+
+  // 3. identità: i dispositivi validi sono esattamente quelli aggiunti con le 24 parole
+  const ident = evalIdentity(evs);
+  const real = new Set(s.devices.map((d) => d.deviceId));
+  for (const id of ident.devices.keys()) if (!real.has(id)) v.push('IDENTITÀ: esiste un dispositivo non aggiunto con le 24 parole');
+  if (ident.devices.size !== real.size) v.push('IDENTITÀ: manca un dispositivo vero');
+
+  // 4. un pagamento logico conta al più una volta, e ogni registrazione sta in un solo pagamento logico
+  const seen = new Set<Hash>();
+  for (const p of st.payments) for (const r of p.registrations) { if (seen.has(r)) v.push('PAGAMENTI: registrazione in due pagamenti logici'); seen.add(r); }
+  const payDelta = new Map<string, bigint>();
+  for (const p of st.payments) if (p.counts) payDelta.set(p.currency + '|' + p.from, (payDelta.get(p.currency + '|' + p.from) ?? 0n) + BigInt(p.amount!));
+
+  // 5. chi cita non paga: bloccare un telefono non del proprietario non cambia i motivi "di base"
+  //    delle voci degli ALTRI utenti, né le fa sparire
+  for (const d of s.devices) {
+    if (d.user === s.owner) continue;
+    const blk = d.user.block(d, {});
+    s.w.identity.pop();
+    const st2 = evaluate([...evs, blk], g);
+    for (const [id, a] of st.events) {
+      if (a.user === d.user.userId) continue;
+      const b = st2.events.get(id)!;
+      if (a.status !== b.status || a.baseValid !== b.baseValid || (a.rawReasons ?? []).join() !== (b.rawReasons ?? []).join() || a.registry !== b.registry)
+        v.push(`CHI CITA NON PAGA: bloccare ${d.name} cambia lo stato di un evento di un altro utente`);
+    }
+  }
+
+  // --- da qui: rimedio ideale. Ogni telefono rubato viene bloccato con la frontiera giusta.
+  remedy(s, all);
+  const evs2 = [...all.store.values()];
+  const fin = evaluate(evs2, g);
+  v.push(...zeroSum(fin));
+
+  // 6. il ladro è neutralizzato: nessuna sua voce successiva al furto produce effetti
+  const byId = new Map<Hash, Ev>(evs2.map((e) => [e.id, e]));
+  for (const id of s.thiefEvents) {
+    const view = fin.events.get(id);
+    if (!view || view.status !== 'evaluated') continue;
+    const e = byId.get(id)!;
+    if (e.h.family === 'registry' && (view.registry === 'link' || view.registry === 'null')) v.push(`LADRO: un suo ${e.h.type} conta ancora nel registro dopo il blocco`);
+    if (e.h.family === 'members') {
+      if (e.h.type === 'Leave') { if (view.leaveEffective) v.push('LADRO: un suo Leave è efficace dopo il blocco'); }
+      else if (view.baseValid && !(view.activeReasons ?? []).includes('a')) v.push(`LADRO: un suo ${e.h.type} non è in sospeso dopo il blocco`);
+    }
+  }
+
+  // 7. le decisioni oneste del proprietario restano: dopo il blocco, un anello onesto scritto
+  //    conoscendo tutti gli altri anelli onesti (nessuna scrittura contemporanea) non è mai nullo
+  const honestLinks = evs2.filter((e) => e.h.groupId === g && e.h.family === 'registry' && !s.thiefEvents.has(e.id) && fin.events.get(e.id)?.registry && fin.events.get(e.id)!.registry !== 'note' && fin.events.get(e.id)!.registry !== 'not-a-link');
+  const comparable = (a: Ev, b: Ev) => fin.past(a.id).has(b.id) || fin.past(b.id).has(a.id);
+  for (const l of honestLinks) {
+    if (fin.events.get(l.id)!.registry !== 'null') continue;
+    if (honestLinks.every((o) => o === l || comparable(l, o))) v.push(`DECISIONI: un ${l.h.type} onesto del proprietario è nullo ("da rifare") per colpa del ladro, anche dopo il blocco`);
+  }
+
+  // 9. chi è stato ammesso da una decisione che vale ancora non risulta mai "non membro":
+  //    le voci oneste scritte tra il furto e il blocco non finiscono in sospeso per colpa del ladro
+  for (const [id, grant] of s.grant) {
+    const view = fin.events.get(id);
+    const gv = fin.events.get(grant);
+    if (view?.rawReasons?.includes('c') && gv?.registry === 'link' && gv.effect) v.push(`MEMBRI: una voce onesta (${byId.get(id)?.h.type}) risulta scritta da un non membro, ma la decisione che aveva ammesso il suo autore vale ancora`);
+  }
+
+  // 8. tutto è rilasciabile: con le conferme giuste nessuna voce onesta resta in sospeso
+  const heal = new Replica();
+  heal.add(...evs2);
+  const ownerDev = s.owner.addDevice({ slot: 4, name: 'owner-heal' });
+  heal.add(ownerDev.addDeviceEvent);
+  ownerDev.add(...heal.store.values());
+  for (let round = 0; round < 3; round++) {
+    const cur = ownerDev.state(g);
+    for (const view of cur.events.values()) {
+      if (!view.activeReasons?.length || s.thiefEvents.has(view.id)) continue;
+      const e = byId.get(view.id)!;
+      const author = s.w.users.find((u) => u.userId === view.user)!;
+      if (view.activeReasons.includes('a')) author.rootAccept(ownerDev, g, e.id);
+      if ((view.activeReasons.includes('b') || view.activeReasons.includes('c')) && author !== s.owner) ownerDev.accept(g, e.id);
+    }
+  }
+  const healed = ownerDev.state(g);
+  for (const view of healed.events.values()) if (view.activeReasons?.length && !s.thiefEvents.has(view.id)) v.push(`RILASCIABILE: una voce onesta (${byId.get(view.id)?.h.type}) resta in sospeso [${view.activeReasons}] anche dopo tutte le conferme possibili`);
+  v.push(...zeroSum(healed));
+  s.w.identity.pop();
+
+  return [...new Set(v)];
+}

@@ -1,0 +1,56 @@
+# Simulatore del protocollo
+
+Un programma che finge un gruppo intero (persone, telefoni, le 24 parole, un ladro) e mette alla prova le regole di [docs/PROTOCOL.md](../docs/PROTOCOL.md) 0.6. Niente rete vera, niente grafica: tutto gira in memoria.
+
+Cosa ha trovato, e cosa è cambiato nel protocollo di conseguenza: [docs/SIMULATORE_RISULTATI.md](../docs/SIMULATORE_RISULTATI.md).
+
+## Come si usa
+
+Serve Node 22 o più recente.
+
+```
+cd simulator
+npm install
+npm test          # scenari fissi + 300 partite a caso oneste + 300 con ladri (circa 20 secondi)
+npm run fuzz      # 20.000 partite a caso per tipo (circa 10 minuti)
+npm run typecheck
+```
+
+Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il difetto R1 con lo spareggio che lo causava: `FUZZ_C3=spec npm run fuzz`. Quando una partita rompe una regola, il programma stampa la partita più corta che la rompe ancora, mossa per mossa.
+
+## Com'è fatto
+
+| Cartella | Cosa contiene |
+|---|---|
+| `src/core/` | **Le regole**, scritte come programma. `evaluate.ts` prende un mucchio di eventi firmati e calcola da zero lo stato del gruppo: dispositivi, registro del proprietario, membri, voci in sospeso, spese, pagamenti, chat, saldi. Non sa nulla di rete, schermo o database. È il "calcolo di riferimento" del §17: lento e ingenuo apposta |
+| `src/sim/world.ts` | Il gruppo finto: utenti con le 24 parole, telefoni che firmano, e la "rete", che è solo copiare eventi da un telefono all'altro, anche in parte o in disordine |
+| `src/sim/story.ts` | Le partite a caso: spese, modifiche, pagamenti, messaggi, uscite, mosse del proprietario, furti, mosse del ladro (voci nascoste, vecchi riferimenti, catene biforcate, anelli nel registro), blocchi con e senza frontiera |
+| `src/sim/invariants.ts` | Le regole d'oro controllate alla fine di ogni partita |
+| `test/catalogo-*.test.ts` | Gli scenari del catalogo §17.1 come test fissi |
+| `test/trovati.test.ts` | Il difetto R1 del registro: lo scenario, con lo spareggio che lo causava e con la regola in vigore |
+| `test/attacco-regola.test.ts` | Giro di attacco sulla regola nuova del registro ("chi sapeva viene dopo") |
+| `test/attacco-conseguenze.test.ts` | Giro di attacco sulle conseguenze: soldi e membri dopo il blocco di un telefono rubato |
+| `test/da-fare.test.ts` | Gli scenari del catalogo non ancora coperti |
+
+## Le regole d'oro
+
+Dopo ogni partita:
+
+1. **Convergenza.** Lo stesso mucchio di eventi, mescolato in ordini diversi, dà lo stesso identico stato.
+2. **I conti tornano.** La somma dei saldi è zero in ogni valuta, anche sulla vista parziale di ogni singolo telefono.
+3. **Niente sparisce.** Ogni evento ha uno stato; a rete calma nessun evento onesto resta "in attesa".
+4. **Identità.** I dispositivi validi sono esattamente quelli aggiunti con le 24 parole.
+5. **Chi cita non paga.** Bloccare un telefono non cambia lo stato di base delle voci degli altri utenti.
+6. **Il ladro è neutralizzato.** Dopo il blocco con la frontiera giusta nessuna voce scritta dal ladro produce effetti: né nei conti né nel registro.
+7. **Le decisioni restano.** Dopo il blocco, una decisione onesta del proprietario non diventa "da rifare" per colpa del ladro.
+8. **Tutto è rilasciabile.** Con le conferme giuste, nessuna voce onesta resta in sospeso per sempre.
+9. **I membri restano membri.** Chi è stato ammesso con una decisione ancora valida non finisce in sospeso come "non membro".
+
+Le regole d'oro non controllano che i soldi vadano alla persona giusta: quello lo provano gli scenari fissi di `attacco-conseguenze.test.ts`.
+
+## Cosa NON è (ancora)
+
+- **La crittografia è finta.** Firme e hash sono sostituiti da una versione semplificata e ripetibile (`src/core/crypto.ts`). Il simulatore prova le regole, non la matematica: libsodium si innesta in quel file.
+- **Il formato dei dati è provvisorio.** JSON ordinato al posto del CBOR; la specifica dei byte è un lavoro a parte.
+- **Il trasporto non c'è.** Relay, buste cifrate, checkpoint, stati di consegna, liste d'accesso, inviti, manifest, crash del telefono: 21 scenari su 64 restano da fare (`test/da-fare.test.ts`).
+- **Niente elenco esaustivo delle storie piccole** (§17): c'è una storia di 7 eventi provata in tutti i 5040 ordini di arrivo, non tutte le storie possibili.

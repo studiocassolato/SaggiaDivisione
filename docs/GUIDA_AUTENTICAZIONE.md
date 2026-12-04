@@ -1,8 +1,8 @@
 # Come funziona l'autenticazione, spiegata semplice
 
-*Guida introduttiva · 3 dicembre 2026*
+*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
 
-> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.5 descrive in modo tecnico (§5, §10, §12, §13). **Le regole non sono ancora verificate**: sono state riviste dopo una review esterna e vanno provate con test automatici prima di qualunque uso reale.
+> **Stato.** Questa guida spiega in parole semplici ciò che [PROTOCOL.md](PROTOCOL.md) 0.6 descrive in modo tecnico (§5, §6, §10, §12, §13). Le regole su dispositivi, blocchi e gruppi sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali, furti compresi ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Non è una dimostrazione; la parte sul collegamento al relay non è ancora provata, e manca un controllo indipendente della crittografia.
 
 ## L'idea in una frase
 
@@ -32,7 +32,7 @@ Perché un timbro per dispositivo e non uno solo? Perché se ti rubano il telefo
 
 **Per aggiungere un dispositivo o per bloccarne uno servono le 24 parole. Sempre.** Nessun telefono, da solo, può farlo.
 
-Nella versione precedente un telefono "principale" poteva aggiungere e bloccare altri dispositivi. Era comodo, ma voleva dire che un ladro con il tuo telefono sbloccato poteva aggiungere un dispositivo suo o chiudere fuori i tuoi. Le regole per impedirlo erano diventate tante e complicate, e a ogni prova ne saltava una. Ora la regola è una sola, e si capisce in una riga.
+Perché così rigido? Se un telefono potesse aggiungere o bloccare altri dispositivi, un ladro con il tuo telefono sbloccato potrebbe aggiungere un dispositivo suo o chiudere fuori i tuoi. Con una regola sola, che si capisce in una riga, questo non può succedere.
 
 Il prezzo: il foglio con le parole ti serve qualche volta in più. In pratica quando compri un telefono nuovo e quando ne perdi uno.
 
@@ -126,8 +126,16 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 - **può** scrivere voci nuove a tuo nome, finché non lo blocchi. Dopo il blocco quelle voci finiscono "in sospeso";
 - **non può** cambiare le voci già firmate, tue o di altri: la firma non tornerebbe più;
 - **non può** aggiungere un dispositivo suo né bloccare i tuoi: per quello servono le 24 parole;
-- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo il blocco quelle mosse perdono effetto, mentre ciò che i tuoi dispositivi onesti avevano deciso nel frattempo resta in piedi. Se hai dovuto bloccare in fretta proprio il telefono con cui amministravi il gruppo, senza poter indicare fin dove le sue righe erano buone, membri e contenuti restano "in sospeso" (visibili, non persi) finché con le 24 parole non indichi, con un secondo blocco, fin dove le righe di quel telefono erano buone;
+- se il telefono è un dispositivo principale e tu sei proprietario di un gruppo, **può** far entrare o uscire persone da quel gruppo finché non lo blocchi. Dopo il blocco quelle mosse perdono effetto, e le decisioni prese dai tuoi dispositivi onesti si rimettono in fila da sole (vedi il riquadro qui sotto). Se hai dovuto bloccare in fretta proprio il telefono con cui amministravi il gruppo, senza poter indicare fin dove le sue righe erano buone, membri e contenuti restano "in sospeso" (visibili, non persi) finché con le 24 parole non indichi, con un secondo blocco, fin dove le righe di quel telefono erano buone. Se in quel gruppo il telefono non aveva scritto nulla di buono, puoi dirlo esplicitamente: "di questo telefono, qui, non accetto niente";
 - **può leggere** tutto quello che arriva al telefono finché gli altri non ricevono il blocco. Questo è un limite che nessun sistema senza server centrale può togliere: gli altri telefoni, finché non sanno del blocco, continuano a spedire anche a quello rubato. Il blocco ferma ciò che viene dopo e toglie valore a ciò che il ladro ha scritto, ma non può fargli dimenticare ciò che ha già letto.
+
+### Dopo il furto di un telefono del proprietario: cosa torna a posto da solo e cosa no
+
+Un esempio. Anna è la proprietaria; le rubano un telefono. Il ladro, dal telefono rubato, mette uno sconosciuto, Sam, al posto di Bruno. Anna se ne accorge, toglie Sam, e poi blocca il telefono rubato indicando fin dove le sue righe erano buone.
+
+- **Torna a posto da solo:** le mosse del ladro spariscono dagli effetti. Bruno è di nuovo al suo posto. Le decisioni che Anna aveva preso prima e durante il furto restano tutte valide e in ordine: nessuna "scavalca" o annulla le altre.
+- **Non colpisce la persona sbagliata:** la decisione "tolgo Sam" resta scritta, ma ora su quel posto c'è Bruno, non Sam. Ogni decisione ricorda **chi** voleva togliere: non trova Sam e non fa nulla. Bruno resta.
+- **Va ricontrollato a mano:** ciò che è stato scritto *guardando il mondo del ladro* può non avere più senso. L'app mostra ad Anna le sue decisioni rimaste senza effetto, e ai membri le spese scritte in quei giorni su posti che nel frattempo erano stati scambiati: sono fuori dai conti con l'avviso "i posti sono cambiati" e basta riscriverle. Niente passa in silenzio a un'altra persona.
 
 ## Cosa vede il relay
 
@@ -141,7 +149,7 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 | Nessuna password, solo chiavi | Non c'è un archivio di password da rubare | Se perdi le 24 parole e tutti i dispositivi, nessuno può "reimpostarti" l'accesso |
 | Una chiave per dispositivo | Un furto si risolve bloccando un solo dispositivo | Ogni dispositivo va aggiunto una volta |
 | La chiave maestra non resta sul telefono | Un telefono rubato non dà accesso alla chiave maestra | Per aggiungere o bloccare serve ritrovare il foglio con le parole |
-| Solo le 24 parole aggiungono e bloccano dispositivi | Una regola sola, che un ladro non può aggirare. Le regole precedenti, con telefoni che ne comandavano altri, cedevano a ogni prova | Meno comodità: niente blocco "al volo" da un altro telefono senza il foglio |
+| Solo le 24 parole aggiungono e bloccano dispositivi | Una regola sola, che un ladro non può aggirare. Se un telefono potesse comandarne altri, servirebbero molte regole in più, difficili da far reggere | Meno comodità: niente blocco "al volo" da un altro telefono senza il foglio |
 | Il blocco è definitivo | Nel dubbio è più sicuro chiudere | Un blocco fatto per errore si rimedia aggiungendo un dispositivo nuovo |
 | La chiave di cifratura di un dispositivo non cambia nel tempo | Cambiarla ogni poche settimane proteggeva poco e apriva un punto debole | Se temi che un dispositivo sia compromesso, lo blocchi e ne aggiungi uno nuovo |
 | Il relay conosce i membri dei gruppi | Molto più semplice | Chi gestisce il relay sa chi parla con chi, non cosa dice |
@@ -154,8 +162,9 @@ Chi ha in mano un tuo telefono **sbloccato** ha in mano il suo timbro. Quindi:
 - Le 24 parole vanno digitate solo su un dispositivo di cui ti fidi. Mai in un browser o su un computer condiviso: per quelli c'è la strada B.
 - Un ladro con il telefono sbloccato può scrivere a tuo nome e leggere ciò che arriva finché non lo blocchi (vedi sopra).
 - Nel browser le chiavi sono meno protette che su un telefono. Il client web va considerato un dispositivo temporaneo.
-- Queste regole sono nuove e non sono ancora state messe alla prova.
+- Dopo il furto di un telefono del proprietario, alcune decisioni e alcune spese scritte in quei giorni vanno rifatte a mano (vedi il riquadro sopra). L'app le mostra, ma serve una persona.
+- Le regole su dispositivi e gruppi sono provate da un simulatore, non dimostrate; quelle sul collegamento al relay non ancora.
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).

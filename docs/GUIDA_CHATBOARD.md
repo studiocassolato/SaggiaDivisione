@@ -1,8 +1,8 @@
 # Come funziona la chatboard, spiegata semplice
 
-*Guida introduttiva · 3 dicembre 2026*
+*Guida introduttiva · bozza 0.6 · 4 dicembre 2026*
 
-> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.5 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). **Le regole non sono ancora verificate** con test automatici.
+> **Stato.** Spiega in parole semplici la chatboard del primo prototipo, come descritta in [PROTOCOL.md](PROTOCOL.md) 0.6 (§4, §9, §10, §16). Si parte da un utente già riconosciuto: vedi [GUIDA_AUTENTICAZIONE.md](GUIDA_AUTENTICAZIONE.md). Le regole su messaggi, modifiche, conflitti e voci in sospeso sono **eseguite da un simulatore** che le prova su decine di migliaia di storie casuali ([cosa ha trovato](SIMULATORE_RISULTATI.md)). Le regole sulla **consegna** (relay, buste, riepiloghi, stati "replicata" e "ricevuta") non sono ancora provate: sono il prossimo lavoro del simulatore.
 
 ## L'idea in una frase
 
@@ -159,4 +159,4 @@ Quando una persona esce, restano validi i suoi messaggi che un altro membro avev
 
 ## Per approfondire
 
-Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.5, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
+Le regole complete sono in [PROTOCOL.md](PROTOCOL.md) 0.6, la sintesi in [PROTOCOL_OVERVIEW.md](PROTOCOL_OVERVIEW.md).
