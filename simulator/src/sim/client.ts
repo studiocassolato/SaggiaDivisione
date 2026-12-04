@@ -1,6 +1,6 @@
 // Il TELEFONO visto dal lato della rete: cosa fa un client onesto con il relay (§10, §12, §13).
 // Usa le regole del nucleo (evaluate) per sapere chi è membro; il relay non decide mai nulla.
-import { eventIdOf, groupIdOf } from '../core/crypto.js';
+import { eventIdOf, groupIdOf, verify } from '../core/crypto.js';
 import { evalIdentity, type GroupState } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash } from '../core/types.js';
@@ -452,11 +452,11 @@ export class Phone {
     const active = new Set(this.recipients(g));
     return o.checkpoints(this.sess(o), g).filter((c) => active.has(c.device)).map((c) => ({ device: c.device, moved: onNew.has(c.device) })).sort((a, b) => (a.device < b.device ? -1 : 1));
   }
-  /** Chi ha già il gruppo usa i relay di un invito solo per farsi trovare e ricevere eventi; l'invito deve venire da un dispositivo attivo di un membro attuale secondo il MIO registro. */
+  /** Chi ha già il gruppo usa i relay di un invito solo per farsi trovare e ricevere eventi; l'invito deve essere firmato da un dispositivo attivo di un membro attuale secondo il MIO registro, e non scaduto. */
   followInvite(inv: Invite): boolean {
     const st = this.st(inv.groupId), id = this.ident();
     const dv = id.devices.get(inv.signer);
-    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now) return false;
+    if (!st.exists || !dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || inv.expiresAt <= this.net.clock.now || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
     return true;
   }

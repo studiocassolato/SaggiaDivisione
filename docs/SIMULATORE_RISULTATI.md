@@ -237,6 +237,34 @@ Nel programma delle regole è cambiata una riga: una frontiera di blocco che ind
 
 ### Cosa resta da dire
 
-- **Chi viene rimosso non lo viene a sapere dal gruppo.** Dopo la rimozione nessuno cifra più nulla per lui, nemmeno l'evento che lo rimuove. Se ne accorge solo perché il relay non lo fa più entrare, e la sua app continua a mostrargli il gruppo come attuale. Si potrebbe mandargli quell'evento come ultima busta: è una scelta da fare.
+- **Chi viene rimosso ora lo viene a sapere.** Prima di pubblicare la lista che lo toglie, il telefono del proprietario gli lascia in casella un'ultima busta con il registro fino al punto in cui esce: la sua app mostra "sei stato rimosso" e il gruppo passa tra quelli passati (scenario T91). Limite noto: un telefono che la persona aggiunge *dopo* la rimozione non riceve l'avviso.
 - **Un membro scorretto può far comparire "con lacune note" agli altri** dichiarando cose inventate nel proprio riepilogo. Non ferma nessuno e non tocca i conti.
 - Il relay è finto: niente cifratura vera, niente rete vera, niente ritardi casuali di pochi secondi. Sono il lavoro successivo.
+
+## 11. La review interna del relay finto
+
+Prima di far leggere il lavoro ai revisori esterni, tre revisori automatici hanno provato a smontarlo, ognuno con un compito diverso.
+
+**Il primo ha confrontato il programma con il testo delle regole, il secondo ha attaccato recupero e spegnimenti.** Insieme 19 rilievi, tutti corretti, ognuno con un test che prima falliva (`simulator/test/review-interna.test.ts`). I sei più seri:
+
+1. **Una copia ritoccata di un blocco occupava il posto di quella vera.** Chi mandava al relay un blocco con lo stesso numero ma contenuto alterato impediva al blocco vero di entrare: il telefono rubato restava dentro. Ora il relay ricalcola il numero dal contenuto.
+2. **Chi aveva cambiato molti telefoni restava fuori.** Il limite "8 telefoni nuovi in 30 giorni" contava anche i vecchi già bloccati, e scattava quando una persona ripresentava tutta la sua storia in una volta. Ora contano solo i telefoni non bloccati.
+3. **Chiunque poteva prenotare il turno di risposta a una casella**, anche un telefono bloccato, e far aspettare gli altri. Ora serve essere riconosciuti dal relay.
+4. **Un evento finto con il mio nome fermava il mio telefono al riavvio.** Il controllo "qualcuno ha firmato al posto mio?" guardava il nome dichiarato e non la firma. Ora contano solo gli eventi con la mia firma vera.
+5. **Riporto dei saldi truccato scambiando i posti.** Nel gruppo nuovo, chi scriveva i riporti poteva mettere le etichette giuste ma i soldi sui posti sbagliati, trasformando un debito in un credito. Il controllo incrociato ora verifica anche i posti.
+6. **La seconda difesa contro il database tornato indietro non partiva da sola.** Ora il telefono si confronta con il relay prima della prima firma dopo ogni riavvio.
+
+**Il terzo ha controllato se i test "mordono".** Ha tolto i controlli dal programma uno alla volta (189 prove) e ha guardato se qualche test se ne accorgeva. In 88 casi nessun test se ne accorgeva: il controllo c'era, ma se un domani qualcuno lo avesse tolto per sbaglio, nessuno l'avrebbe saputo. Il gruppo più grosso riguardava il relay: nessun test provava a entrare da estraneo, da telefono bloccato o da membro di un altro gruppo. Ora c'è `simulator/test/controlli-relay.test.ts` (15 test): accessi rifiutati a ogni sportello, limiti su buste e riepiloghi (scadenze, 64 destinatari, 600 l'ora, 5000 al giorno, 64 KB), turni e spazio delle caselle, inviti ritoccati o di ex membri, elenco dei gruppi, liste firmate male. Ogni test è stato verificato togliendo di nuovo il controllo: fallisce.
+
+Lo stesso giro ha trovato un controllo che mancava davvero: chi ha già il gruppo e riceve un invito (per ritrovare il relay dopo un trasloco) non ne verificava la firma. Ora sì.
+
+### Cosa resta aperto di questo giro
+
+Il terzo revisore è stato fermato prima della fine. Dei suoi 88 casi ne sono coperti circa 35; gli altri riguardano il telefono più che il relay, e sono controlli che esistono ma non hanno ancora un test dedicato:
+
+- l'aiuto in casella (non rispedire all'infinito, non scrivere a telefoni bloccati) e alcune asserzioni "casella vuota" che sono vere per costruzione;
+- i casi limite dello spegnimento a metà firma (gruppo perso con contatore già avanti, doppio ingresso);
+- il riporto dei saldi con riporti cancellati o valute presenti da una sola parte;
+- le partite a caso sulla rete: membri e telefoni non cambiano mai durante la partita, c'è un solo relay sempre acceso, e non si controlla che nessuna busta sia cifrata per chi non doveva.
+
+Sono il primo lavoro del prossimo giro, insieme alle review esterne della 0.7.

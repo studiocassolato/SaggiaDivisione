@@ -11,7 +11,7 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (meno di un minuto, 193 test)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (meno di un minuto, 228 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
 npm run fuzz:rete # 2.000 partite sulla rete con un relay che si comporta male (circa 25 minuti)
 npm run typecheck

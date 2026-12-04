@@ -348,8 +348,12 @@ describe('T91 avviso di rimozione: chi viene tolto riceve un\'ultima busta (S1, 
     t.a2.addMember(t.g, 'mX', mallory);
     t.pa2.publishList(t.g); t.pa2.push(t.g);
     t.pa1.sync(t.g);
+    // il relay e il telefono di Anna conoscono il telefono dell'intruso: se un avviso partisse, arriverebbe
+    for (const e of t.w.identity) if (e.h.groupId === mallory.userId) { t.a1.add(e); expect(t.r1.depositIdentity(e).ok).toBe(true); }
+    expect(sess(t, m1).ok(t.g)).toBe(true);
     t.anna.block(t.a2, { [t.g]: ultimoBuono.id }, t.a1);
     expect(t.pa1.publishList(t.g, { confirmRemovals: true }).ok).toBe(true);
+    expect(sess(t, m1).ok(t.g)).toBe(false);
     expect(t.r1.mailboxSize(m1.deviceId)).toBe(0);
   });
 });
