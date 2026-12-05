@@ -1,0 +1,481 @@
+/*
+ * SaggiaDivisione - modello formale 2 di 4
+ * Invito, richiesta d'ingresso e codice breve (S8)
+ *
+ * Regole di riferimento: docs/PROTOCOL.md al commit 59e2f8a, S8 (passi 1-5), S1, C0, I2.
+ *
+ * Le persone:
+ *   $O  il proprietario del gruppo (Anna)
+ *   $M  un membro che invita
+ *   $P  chi vuole entrare (Bruno)
+ * Ogni persona onesta ha UNA identita': la radice ~r (le 24 parole) e un dispositivo ~d.
+ * userId = hash(chiave pubblica della radice).
+ *
+ * Chi attacca:
+ *   - controlla la rete e, salvo nella variante RELAY_ONESTO, anche il relay: quindi decide
+ *     quali richieste d'ingresso mostrare al proprietario e con quali dati;
+ *   - legge gli inviti e, salvo nella variante INVITO_AUTENTICO, li puo' sostituire prima che
+ *     arrivino a chi deve entrare (un invito viaggia in una chat o in una mail);
+ *   - puo' crearsi identita' e gruppi propri, puo' essere un membro (regola Membro_Gia_Presente
+ *     con chiavi sue) e puo' essere un EX membro (dopo Proprietario_Rimuove) che firma ancora
+ *     con le sue vecchie chiavi;
+ *   - puo' rubare radice e dispositivo di una persona onesta (regola Furto).
+ * Quello che NON puo' fare: alterare cio' che due persone si dicono a voce. Il confronto del
+ * codice breve e la frase "ti ho ammesso" viaggiano su questo canale: chi attacca li sente,
+ * non li cambia.
+ *
+ * Il codice breve. Nel modello un codice e' "uguale" a un altro solo se nasce dagli stessi dati.
+ * La lunghezza (40 bit) e l'hash lento non si possono rappresentare qui: si rappresenta invece
+ * cio' che una ricerca a tavolino regalerebbe a chi attacca, con due capacita' opzionali:
+ *   PRECALCOLO   chi attacca ha una tabella di identita' proprie, preparata prima, in cui trova
+ *                un'identita' con lo stesso codice di chiunque. Funziona solo se i dati da cui
+ *                nasce il codice della SUA richiesta non contengono nulla di nuovo e non scelto da lui.
+ *   COMPLEANNO   chi attacca puo' far variare sia i dati della sua richiesta sia quelli che
+ *                compaiono sullo schermo della vittima, e cercare una coppia con lo stesso codice
+ *                (costa la radice quadrata dei tentativi: 2^20 invece di 2^40).
+ *
+ * Varianti (opzione -D; si possono combinare dove indicato nel README):
+ *   (nessuna)          le regole come sono scritte nella bozza 0.7
+ *   INVITO_AUTENTICO   l'invito arriva a destinazione senza poter essere sostituito (di persona)
+ *   RELAY_ONESTO       il relay del gruppo e' onesto e fa i controlli di S8.1
+ *   FIX_RICHIESTA      rimedio RTC-20: richiesta d'ingresso firmata, con l'invito allegato,
+ *                      verificata dal telefono del proprietario
+ *   FIX_CODICE         rimedio RTC-12: codice ricavato da userId, groupId e identificativo dell'invito
+ *   FIX_DUE_SENSI      rimedio proposto qui: anche chi entra confronta il codice del proprietario
+ *   SENZA_FURTI        a nessuno vengono rubate le chiavi
+ */
+theory SD_Invito_e_Ingresso
+begin
+
+builtins: signing, hashing
+
+functions: codice/1          // il codice breve mostrato sullo schermo (nessuna equazione)
+
+/* ------------------------------------------------------------------ che cosa si firma (E2, E8) */
+
+macros:
+  mEvento(x)       = <'evento', h(<'ctx_evento', x>)>,
+  mInvito(x)       = <'invito', h(<'invito', x>)>,
+  mChallenge(R, n) = <'challenge', h(<'challenge', R, n>)>,
+  mIngresso(x)     = <'ingresso', h(<'ingresso', x>)>
+
+// Da quali dati nasce il codice breve.
+#ifdef not FIX_CODICE
+macros: mCodice(u, g, i) = u
+#endif
+#ifdef FIX_CODICE
+macros: mCodice(u, g, i) = <u, g, i>
+#endif
+
+restriction Uguale:
+  "All a b #i. Uguale(a, b)@i ==> a = b"
+
+/* ------------------------------------------------------------------ identita' */
+
+rule Identita:
+  let uid = h(pk(~r))
+      add = <'AddDevice', uid, pk(~d)>
+  in
+  [ Fr(~r), Fr(~d) ]
+  --[ Identita($P, uid), UnaSola($P) ]->
+  [ !Id($P, ~r, ~d)
+  , !MioCodice($P, uid)                        // il codice che $P legge a voce quando gli chiedono il suo
+  , Out(<pk(~r), pk(~d), sign(mEvento(add), ~r)>) ]
+
+restriction una_identita_per_persona:
+  "All P #i #j. UnaSola(P)@i & UnaSola(P)@j ==> #i = #j"
+
+// Furto: chi attacca ottiene le 24 parole e la chiave del dispositivo di una persona onesta.
+rule Furto:
+  [ !Id($P, ~r, ~d) ]
+  --[ Compromesso($P) ]->
+  [ Out(<~r, ~d>) ]
+
+// Variante: nessun furto, mai. Serve a mostrare che un attacco non dipende da chiavi rubate.
+#ifdef SENZA_FURTI
+restriction nessun_furto:
+  "not (Ex Q #c. Compromesso(Q)@c)"
+#endif
+
+/* ------------------------------------------------------------------ gruppo e registro (C0, C1) */
+
+// groupId = hash(contesto || userId del creatore || eventId del CreateGroup)
+rule Crea_Gruppo:
+  let uo  = h(pk(~r))
+      cg  = <'CreateGroup', uo, ~c>
+      gid = h(<'group', uo, h(<'ctx_evento', cg>)>)
+  in
+  [ !Id($O, ~r, ~d), Fr(~c) ]
+  --[ GruppoCreato(gid, $O) ]->
+  [ !Gruppo(gid, $O, ~d), !Titolare(gid, $O)
+  , Out(<gid, ~c, sign(mEvento(cg), ~d)>) ]
+
+// Membri gia' nel gruppo (il proprietario stesso, e chi e' stato ammesso in passato). L'identita'
+// arriva dalla rete: puo' essere di una persona onesta oppure di chi attacca (un complice
+// dentro, o un futuro ex membro). Chi viene ammesso piu' avanti in questo modello non invita a
+// sua volta: non si perde nulla, perche' un complice puo' gia' essere fra i presenti.
+rule Membro_Gia_Presente:
+  let um  = h(pkr)
+      add = <'AddDevice', um, pkd>
+  in
+  [ !Gruppo(gid, $O, ~dO), In(<pkr, pkd, sadd>) ]
+  --[ MembroIniziale(gid, um), Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ !Membro(gid, um, pkd) ]
+
+// RemoveMember: da qui in poi um e' un ex membro.
+rule Proprietario_Rimuove:
+  [ !Gruppo(gid, $O, ~dO), !Membro(gid, um, pkd) ]
+  --[ Rimosso(gid, um) ]->
+  [ ]
+
+restriction membro_attuale:
+  "All g u #i. MembroAttuale(g, u)@i ==> not (Ex #j. Rimosso(g, u)@j & j < i)"
+
+/* ------------------------------------------------------------------ invito (S8) */
+
+// Un membro onesto firma un invito con il proprio dispositivo. L'invito e' pubblico: chi
+// attacca lo legge sempre. (Relay, testa del registro e data di scadenza non cambiano il ragionamento
+// e sono omessi; la scadenza e' l'evento Scaduto qui sotto.)
+rule Membro_Invita:
+  let um  = h(pk(~r))
+      inv = <'inv', gid, ~iid, pk(~d)>
+  in
+  [ !Id($M, ~r, ~d), !Membro(gid, um, pk(~d)), !Titolare(gid, $O), Fr(~iid) ]
+  --[ InvitoCreato(gid, ~iid, um), MembroAttuale(gid, um) ]->
+  [ Out(<inv, sign(mInvito(inv), ~d)>)
+  , !InvitoInMano(inv, $O) ]                    // consegna di persona (solo variante INVITO_AUTENTICO)
+
+// Il tempo passa: un invito scade (al massimo 7 giorni).
+rule Invito_Scade:
+  [ In(iid) ]
+  --[ Scaduto(iid) ]->
+  [ ]
+
+restriction non_scaduto:
+  "All i #a. NonScaduto(i)@a ==> not (Ex #b. Scaduto(i)@b & b < a)"
+
+/* ------------------------------------------------------------------ chi vuole entrare (S8.1) */
+
+// $P riceve un invito, il suo telefono lascia la richiesta sul relay X indicato dall'invito
+// (firmando la challenge di X) e mostra il codice breve, che $P legge a voce a $O: la persona
+// che $P crede proprietaria del gruppo. Il telefono di $P NON puo' verificare la firma
+// dell'invito: non conosce ancora i dispositivi dei membri.
+// La firma 'ingresso' esiste solo nel rimedio FIX_RICHIESTA; nelle altre varianti nessuno la guarda.
+#ifdef not INVITO_AUTENTICO
+rule Nuovo_Chiede:
+  let uid = h(pk(~r))
+      inv = <'inv', gid, iid, pkm>
+      b   = mCodice(uid, gid, iid)
+  in
+  [ !Id($P, ~r, ~d), In(inv), In(<X, n>) ]
+  --[ Chiesto($P, uid, gid, iid, $O), UnaRichiesta($P), RelayDelNuovo(X) ]->
+  [ !Schermo($P, $O, b), !HaChiesto($P, $O, gid, b)
+  , Out(codice(b))
+  , Out(<sign(mChallenge(X, n), ~d), sign(mIngresso(<gid, iid, uid, pk(~d)>), ~d)>) ]
+#endif
+#ifdef INVITO_AUTENTICO
+rule Nuovo_Chiede:
+  let uid = h(pk(~r))
+      inv = <'inv', gid, iid, pkm>
+      b   = mCodice(uid, gid, iid)
+  in
+  [ !Id($P, ~r, ~d), !InvitoInMano(inv, $O), In(<X, n>) ]
+  --[ Chiesto($P, uid, gid, iid, $O), UnaRichiesta($P), RelayDelNuovo(X) ]->
+  [ !Schermo($P, $O, b), !HaChiesto($P, $O, gid, b)
+  , Out(codice(b))
+  , Out(<sign(mChallenge(X, n), ~d), sign(mIngresso(<gid, iid, uid, pk(~d)>), ~d)>) ]
+#endif
+
+// Ogni persona ha una sola richiesta d'ingresso aperta. (Il caso di due richieste aperte insieme,
+// per due gruppi diversi, non e' coperto: vedi i limiti nel README.)
+restriction una_richiesta_per_persona:
+  "All P #a #b. UnaRichiesta(P)@a & UnaRichiesta(P)@b ==> #a = #b"
+
+/* ------------------------------------------------------------------ relay onesto (solo RELAY_ONESTO) */
+
+#ifdef RELAY_ONESTO
+rule Relay_Onesto:
+  [ ]
+  --[ RelayOnesto($RL) ]->
+  [ !Relay($RL) ]
+
+// TLS: il telefono firma la challenge del relay a cui e' davvero collegato. La regola
+// Nuovo_Chiede qui sopra vale quindi solo verso relay di chi attacca.
+restriction relay_del_nuovo_non_e_quello_onesto:
+  "All X #i. RelayDelNuovo(X)@i ==> not (Ex #j. RelayOnesto(X)@j)"
+
+// $P si presenta al relay onesto (connessione TLS: tutto in un passo). Il relay verifica la
+// firma dell'invito contro i dispositivi dei membri attuali e la scadenza (S8.1).
+rule Nuovo_Chiede_Al_Relay_Onesto:
+  let uid = h(pk(~r))
+      inv = <'inv', gid, iid, pkm>
+      b   = mCodice(uid, gid, iid)
+  in
+  [ !Id($P, ~r, ~d), !Relay($RL), In(<inv, sinv>), !Membro(gid, um, pkm) ]
+  --[ Chiesto($P, uid, gid, iid, $O), UnaRichiesta($P)
+    , InvitoControllato(gid, uid, iid, um), MembroAttuale(gid, um), NonScaduto(iid)
+    , Uguale(verify(sinv, mInvito(inv), pkm), true) ]->
+  [ !Schermo($P, $O, b), !HaChiesto($P, $O, gid, b)
+  , Out(codice(b))
+  , !RichiestaInSala(gid, uid, pk(~d), iid) ]
+
+// Chiunque altro si presenti al relay onesto deve firmare la SUA challenge con la chiave di un
+// dispositivo dell'identita' che dichiara, e portare un invito valido.
+rule Relay_Challenge:
+  [ !Relay($RL), Fr(~n) ]
+  --[ ]->
+  [ ChallengeAperta($RL, ~n), Out(~n) ]
+
+rule Relay_Sala_Attesa:
+  let uid = h(pkr)
+      add = <'AddDevice', uid, pkd>
+      inv = <'inv', gid, iid, pkm>
+  in
+  [ ChallengeAperta($RL, ~n), In(<inv, sinv, pkr, pkd, sadd, sch>), !Membro(gid, um, pkm) ]
+  --[ InvitoControllato(gid, uid, iid, um), MembroAttuale(gid, um), NonScaduto(iid)
+    , Uguale(verify(sinv, mInvito(inv), pkm), true)
+    , Uguale(verify(sadd, mEvento(add), pkr), true)
+    , Uguale(verify(sch, mChallenge($RL, ~n), pkd), true) ]->
+  [ !RichiestaInSala(gid, uid, pkd, iid) ]
+#endif
+
+/* ------------------------------------------------------------------ ammissione (S8.2) */
+
+// Il telefono del proprietario vede una richiesta, ricava DA SE' il codice dallo userId della
+// richiesta, e il proprietario lo confronta con quello che $P gli legge a voce. Se coincidono
+// firma l'AddMember e dice a $P "ti ho ammesso".
+
+// Bozza 0.7, relay ostile: tutto cio' che il telefono del proprietario sa della richiesta
+// (identita', "quale invito ha usato") glielo dice il relay.
+#ifdef not FIX_RICHIESTA & not RELAY_ONESTO
+rule Proprietario_Ammette:
+  let uid = h(pkr)
+      add = <'AddDevice', uid, pkd>
+      am  = <'AddMember', gid, uid>
+  in
+  [ !Gruppo(gid, $O, ~dO), In(<pkr, pkd, sadd, iid>), !Schermo($P, $O, b) ]
+  --[ Ammesso(gid, uid, $P), ConInvito(gid, uid, iid)
+    , ConfrontoCodice(mCodice(uid, gid, iid), b)
+    , Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ !Conferma($O, $P, b)
+  , Out(<am, sign(mEvento(am), ~dO)>) ]
+#endif
+
+// Bozza 0.7, relay onesto: la richiesta e' quella che il relay ha messo in sala d'attesa.
+#ifdef RELAY_ONESTO & not FIX_RICHIESTA
+rule Proprietario_Ammette:
+  let am = <'AddMember', gid, uid>
+  in
+  [ !Gruppo(gid, $O, ~dO), !RichiestaInSala(gid, uid, pkd, iid), !Schermo($P, $O, b) ]
+  --[ Ammesso(gid, uid, $P), ConInvito(gid, uid, iid)
+    , ConfrontoCodice(mCodice(uid, gid, iid), b) ]->
+  [ !Conferma($O, $P, b)
+  , Out(<am, sign(mEvento(am), ~dO)>) ]
+#endif
+
+// Rimedio RTC-20: la richiesta porta l'invito e una firma del dispositivo di chi chiede su
+// (gruppo, invito, userId, dispositivo). Il telefono del proprietario verifica tutto da se':
+// l'invito e' firmato da un dispositivo di un membro ATTUALE del SUO registro e non e' scaduto.
+#ifdef FIX_RICHIESTA & not RELAY_ONESTO
+rule Proprietario_Ammette:
+  let uid = h(pkr)
+      add = <'AddDevice', uid, pkd>
+      am  = <'AddMember', gid, uid>
+      inv = <'inv', gid, iid, pkm>
+  in
+  [ !Gruppo(gid, $O, ~dO), In(<pkr, pkd, sadd, inv, sinv, sreq>), !Membro(gid, um, pkm)
+  , !Schermo($P, $O, b) ]
+  --[ Ammesso(gid, uid, $P), ConInvito(gid, uid, iid)
+    , InvitoControllato(gid, uid, iid, um), MembroAttuale(gid, um), NonScaduto(iid)
+    , ConfrontoCodice(mCodice(uid, gid, iid), b)
+    , Uguale(verify(sadd, mEvento(add), pkr), true)
+    , Uguale(verify(sinv, mInvito(inv), pkm), true)
+    , Uguale(verify(sreq, mIngresso(<gid, iid, uid, pkd>), pkd), true) ]->
+  [ !Conferma($O, $P, b)
+  , Out(<am, sign(mEvento(am), ~dO)>) ]
+#endif
+
+/* ------------------------------------------------------------------ che cosa regala una ricerca a tavolino */
+
+#ifdef not PRECALCOLO & not COMPLEANNO
+restriction codici_uguali_solo_da_dati_uguali:
+  "All a b #i. ConfrontoCodice(a, b)@i ==> a = b"
+#endif
+
+#ifdef PRECALCOLO
+rule Tabella:                    // un'identita' di chi attacca, scelta dalla tabella
+  [ Fr(~y) ]
+  --[ Tabella(~y) ]->
+  [ Out(~y) ]
+#endif
+
+// Codice ricavato dal solo userId: la tabella vale contro chiunque e per sempre.
+#ifdef PRECALCOLO & not FIX_CODICE
+restriction codici_con_tabella:
+  "All a b #i. ConfrontoCodice(a, b)@i ==>
+        a = b
+      | (Ex y #j. Tabella(y)@j & j < i & a = h(pk(y)))"
+#endif
+
+// Codice legato all'invito: la tabella serve solo se l'identificativo dell'invito usato nel
+// conto NON e' quello, nuovo e imprevedibile, di un invito creato da un membro onesto.
+#ifdef PRECALCOLO & FIX_CODICE
+restriction codici_con_tabella:
+  "All a b #i. ConfrontoCodice(a, b)@i ==>
+        a = b
+      | (Ex y g ia #j. Tabella(y)@j & j < i & a = <h(pk(y)), g, ia>
+            & not (Ex um #k. InvitoCreato(g, ia, um)@k))"
+#endif
+
+#ifdef COMPLEANNO
+rule Compleanno:                 // una coppia trovata: ~x finisce nei dati della vittima, ~y in quelli di chi attacca
+  [ Fr(~x), Fr(~y) ]
+  --[ Compleanno(~x, ~y) ]->
+  [ Out(<~x, ~y>) ]
+#endif
+
+// Codice ricavato dal solo userId: sullo schermo della vittima non c'e' nulla che chi attacca
+// possa far variare. La ricerca "a coppie" non ha appigli.
+#ifdef COMPLEANNO & not FIX_CODICE
+restriction codici_con_compleanno:
+  "All a b #i. ConfrontoCodice(a, b)@i ==> a = b"
+#endif
+
+// Codice legato all'invito: l'identificativo dell'invito sullo schermo della vittima viene
+// dall'invito che ha ricevuto. Se chi attacca puo' darle un invito suo, lo fa variare.
+#ifdef COMPLEANNO & FIX_CODICE
+restriction codici_con_compleanno:
+  "All a b #i. ConfrontoCodice(a, b)@i ==>
+        a = b
+      | (Ex x y g ia ub gb #j. Compleanno(x, y)@j & j < i
+            & a = <h(pk(y)), g, ia> & b = <ub, gb, x>)"
+#endif
+
+/* ------------------------------------------------------------------ ingresso visto da chi entra (S8.5) */
+
+// Il telefono di chi entra riceve l'AddMember e lo valida partendo dal groupId, che e' legato
+// al creatore: catena d'identita' del creatore (la sua radice ha firmato il suo dispositivo) e
+// firma di quel dispositivo sull'AddMember. Sono tutti dati pubblici, arrivati dalla rete.
+rule Telefono_Verifica_AddMember:
+  let uo   = h(pkro)
+      cg   = <'CreateGroup', uo, c>
+      gid  = h(<'group', uo, h(<'ctx_evento', cg>)>)
+      addo = <'AddDevice', uo, pkdo>
+      am   = <'AddMember', gid, uid>
+  in
+  [ In(<pkro, pkdo, c, uid, saddo, sam>) ]
+  --[ Uguale(verify(saddo, mEvento(addo), pkro), true)
+    , Uguale(verify(sam, mEvento(am), pkdo), true) ]->
+  [ !AddMemberValido(gid, uo, uid) ]
+
+// $P si considera dentro quando il suo telefono ha un AddMember valido per il gruppo che aveva
+// chiesto e $O gli ha detto a voce che il codice letto corrispondeva.
+// (L'annotazione [-] dice solo al dimostratore di occuparsi per ultimo di quel fatto.)
+#ifdef not FIX_DUE_SENSI
+rule Nuovo_Entra:
+  let uid = h(pk(~r))
+  in
+  [ !Id($P, ~r, ~d), !HaChiesto($P, $O, gid, b), !Conferma($O, $P, b)
+  , !AddMemberValido(gid, uo, uid)[-] ]
+  --[ Entrato($P, gid, $O) ]->
+  [ ]
+#endif
+
+// Rimedio proposto: il telefono di $P mostra anche il codice del PROPRIETARIO del gruppo in cui
+// sta entrando (lo ricava dal creatore scritto nel groupId), e $P lo confronta con quello che
+// $O gli legge a voce.
+#ifdef FIX_DUE_SENSI
+rule Nuovo_Entra:
+  let uid = h(pk(~r))
+  in
+  [ !Id($P, ~r, ~d), !HaChiesto($P, $O, gid, b), !Conferma($O, $P, b)
+  , !MioCodice($O, bo)
+  , !AddMemberValido(gid, uo, uid)[-] ]
+  --[ Entrato($P, gid, $O)
+    , ConfrontoCodiceProprietario(uo, bo) ]->
+  [ ]
+#endif
+
+#ifdef FIX_DUE_SENSI & not PRECALCOLO
+restriction codice_del_proprietario:
+  "All a b #i. ConfrontoCodiceProprietario(a, b)@i ==> a = b"
+#endif
+#ifdef FIX_DUE_SENSI & PRECALCOLO
+restriction codice_del_proprietario:
+  "All a b #i. ConfrontoCodiceProprietario(a, b)@i ==>
+        a = b
+      | (Ex y #j. Tabella(y)@j & j < i & a = h(pk(y)))"
+#endif
+
+/* ------------------------------------------------------------------ il modello non e' vuoto */
+
+// Un ingresso regolare e' possibile: invito di un membro onesto, richiesta, codice, ammissione,
+// e chi entra si ritrova nel gruppo del proprietario con cui ha parlato. Nessun furto, una sola
+// richiesta e una sola ammissione in tutta la storia.
+lemma ingresso_regolare_possibile: exists-trace
+  "Ex P u g O iid um #a #b #c #d #e.
+        InvitoCreato(g, iid, um)@a & Chiesto(P, u, g, iid, O)@b & Ammesso(g, u, P)@c
+      & Entrato(P, g, O)@d & GruppoCreato(g, O)@e
+      & not (Ex Q #x. Compromesso(Q)@x)
+      & (All g2 u2 P2 #x. Ammesso(g2, u2, P2)@x ==> #x = #c)
+      & (All P2 u2 g2 i2 O2 #x. Chiesto(P2, u2, g2, i2, O2)@x ==> #x = #b)
+      & (All g2 i2 m2 #x. InvitoCreato(g2, i2, m2)@x ==> #x = #a)
+      & (All g2 O2 #x. GruppoCreato(g2, O2)@x ==> #x = #e)"
+
+/* ------------------------------------------------------------------ proprieta' */
+
+// A1. Chi viene ammesso dopo il confronto del codice e' proprio la persona che ha letto il
+//     codice al proprietario: lo userId scritto nell'AddMember e' il suo.
+lemma chi_entra_e_la_persona_del_codice:
+  "All g u P #i. Ammesso(g, u, P)@i ==> (Ex #j. Identita(P, u)@j)"
+
+// A2. Chi entra finisce nel gruppo della persona con cui ha confrontato il codice.
+//     (a meno che a uno dei due abbiano rubato le chiavi).
+lemma chi_entra_finisce_nel_gruppo_giusto:
+  "All P g O #i. Entrato(P, g, O)@i ==>
+        (Ex #j. GruppoCreato(g, O)@j)
+      | (Ex #c. Compromesso(O)@c)
+      | (Ex #c. Compromesso(P)@c)"
+
+// A3. Solo chi ha un invito valido entra.
+// Nella bozza 0.7 con relay ostile nessun telefono onesto controlla l'invito: la proprieta' si
+// puo' solo chiedere nella forma "la persona ammessa aveva chiesto di entrare in quel gruppo
+// con un invito creato davvero da un membro".
+#ifdef not FIX_RICHIESTA & not RELAY_ONESTO
+lemma entra_solo_con_invito_valido:
+  "All g u P #i. Ammesso(g, u, P)@i ==>
+      (Ex iid um O #j #k. InvitoCreato(g, iid, um)@j & j < i & Chiesto(P, u, g, iid, O)@k & k < i)"
+#endif
+
+// Con un controllo vero (del relay onesto, o del telefono del proprietario): ogni ammissione
+// passa da un invito controllato, cioe' firmato da un dispositivo di chi in quel momento era
+// membro e non scaduto (lo impongono le due restrizioni); e se quel membro e' una persona
+// onesta a cui non hanno rubato le chiavi, l'invito lo ha creato davvero lui.
+// Un ex membro con le sue vecchie chiavi non rientra in nessuno dei due casi.
+#ifdef RELAY_ONESTO & not FIX_RICHIESTA
+lemma entra_solo_con_invito_valido:
+  "All g u P #i. Ammesso(g, u, P)@i ==>
+      (Ex iid um #v. InvitoControllato(g, u, iid, um)@v & v < i
+          & ( (Ex #j. InvitoCreato(g, iid, um)@j & j < v)
+            | not (Ex Q #h. Identita(Q, um)@h)
+            | (Ex Q #h #c. Identita(Q, um)@h & Compromesso(Q)@c) ))"
+#endif
+#ifdef FIX_RICHIESTA & not RELAY_ONESTO
+lemma entra_solo_con_invito_valido:
+  "All g u P #i. Ammesso(g, u, P)@i ==>
+      (Ex iid um. InvitoControllato(g, u, iid, um)@i
+          & ( (Ex #j. InvitoCreato(g, iid, um)@j & j < i)
+            | not (Ex Q #h. Identita(Q, um)@h)
+            | (Ex Q #h #c. Identita(Q, um)@h & Compromesso(Q)@c) ))"
+
+// A1-bis. Versione piu' debole di A1, utile quando chi attacca ha la tabella: uno scambio di
+// persona riesce solo se l'invito usato e' stato firmato da un membro complice (o derubato).
+lemma scambio_di_persona_solo_con_un_complice_dentro:
+  "All g u P #i. Ammesso(g, u, P)@i ==>
+        (Ex #j. Identita(P, u)@j)
+      | (Ex iid um. InvitoControllato(g, u, iid, um)@i
+          & ( not (Ex Q #h. Identita(Q, um)@h)
+            | (Ex Q #h #c. Identita(Q, um)@h & Compromesso(Q)@c) ))"
+#endif
+
+end

@@ -1,0 +1,300 @@
+SaggiaDivisione - verifica formale
+tamarin-prover 1.12.0, maude 3.5.1
+
+== 01_accesso_e_scopi  [base]  (1s)
+   si_puo_accedere                                                            exists-trace verified  6 passi
+   si_puo_accettare_un_evento                                                 exists-trace verified  6 passi
+   si_puo_accettare_una_lista                                                 exists-trace verified  6 passi
+   si_puo_accettare_un_invito                                                 exists-trace verified  6 passi
+   accesso_solo_con_la_challenge_di_questo_relay                              all-traces   verified  6 passi
+   challenge_monouso                                                          all-traces   verified  8 passi
+   una_firma_vale_solo_per_il_suo_scopo                                       all-traces   verified  15 passi
+
+== 01_accesso_e_scopi  [SENZA_LEGAME_RELAY]  (0s)
+   si_puo_accedere                                                            exists-trace verified  6 passi
+   si_puo_accettare_un_evento                                                 exists-trace verified  6 passi
+   si_puo_accettare_una_lista                                                 exists-trace verified  6 passi
+   si_puo_accettare_un_invito                                                 exists-trace verified  6 passi
+   accesso_solo_con_la_challenge_di_questo_relay                              all-traces   falsified 6 passi
+   challenge_monouso                                                          all-traces   verified  8 passi
+   una_firma_vale_solo_per_il_suo_scopo                                       all-traces   verified  15 passi
+
+== 01_accesso_e_scopi  [FIRMA_OPACA]  (0s)
+   si_puo_accedere                                                            exists-trace verified  7 passi
+   si_puo_accettare_un_evento                                                 exists-trace verified  6 passi
+   si_puo_accettare_una_lista                                                 exists-trace verified  6 passi
+   si_puo_accettare_un_invito                                                 exists-trace verified  6 passi
+   challenge_monouso                                                          all-traces   verified  8 passi
+   una_firma_vale_solo_per_il_suo_scopo                                       all-traces   falsified 6 passi
+
+== 01_accesso_e_scopi  [SENZA_PREFISSI]  (1s)
+   si_puo_accedere                                                            exists-trace verified  6 passi
+   si_puo_accettare_un_evento                                                 exists-trace verified  5 passi
+   si_puo_accettare_una_lista                                                 exists-trace verified  5 passi
+   si_puo_accettare_un_invito                                                 exists-trace verified  5 passi
+   accesso_solo_con_la_challenge_di_questo_relay                              all-traces   verified  6 passi
+   challenge_monouso                                                          all-traces   verified  8 passi
+   una_firma_vale_solo_per_il_suo_scopo                                       all-traces   falsified 5 passi
+
+== 02_invito_e_ingresso  [base]  (7s)
+   ingresso_regolare_possibile                                                exists-trace verified  26 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 19 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 7 passi
+
+== 02_invito_e_ingresso  [SENZA_FURTI]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  26 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 20 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 7 passi
+
+== 02_invito_e_ingresso  [PRECALCOLO]  (7s)
+   ingresso_regolare_possibile                                                exists-trace verified  27 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 10 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 21 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 8 passi
+
+== 02_invito_e_ingresso  [COMPLEANNO]  (8s)
+   ingresso_regolare_possibile                                                exists-trace verified  26 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 19 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 7 passi
+
+== 02_invito_e_ingresso  [INVITO_AUTENTICO]  (2s)
+   ingresso_regolare_possibile                                                exists-trace verified  25 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  4 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 10 passi
+
+== 02_invito_e_ingresso  [RELAY_ONESTO]  (7s)
+   ingresso_regolare_possibile                                                exists-trace verified  25 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  8 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  62 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  79 passi
+
+== 02_invito_e_ingresso  [RELAY_ONESTO PRECALCOLO]  (38s)
+   ingresso_regolare_possibile                                                exists-trace verified  26 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 22 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 32 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  115 passi
+
+== 02_invito_e_ingresso  [FIX_DUE_SENSI]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  27 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  16 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 7 passi
+
+== 02_invito_e_ingresso  [FIX_CODICE]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  26 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  4 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  5 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 8 passi
+
+== 02_invito_e_ingresso  [FIX_CODICE PRECALCOLO]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  27 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 10 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 22 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 9 passi
+
+== 02_invito_e_ingresso  [FIX_CODICE COMPLEANNO]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  27 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 11 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 23 passi
+   entra_solo_con_invito_valido                                               all-traces   falsified 9 passi
+
+== 02_invito_e_ingresso  [FIX_CODICE COMPLEANNO INVITO_AUTENTICO]  (3s)
+   ingresso_regolare_possibile                                                exists-trace verified  27 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  7 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  4 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  7 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA]  (5s)
+   ingresso_regolare_possibile                                                exists-trace verified  29 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  5 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  16 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  50 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  5 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA PRECALCOLO]  (10s)
+   ingresso_regolare_possibile                                                exists-trace verified  30 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 21 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 32 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  67 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   falsified 21 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA COMPLEANNO]  (4s)
+   ingresso_regolare_possibile                                                exists-trace verified  29 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  5 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  16 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  50 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  5 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_DUE_SENSI]  (5s)
+   ingresso_regolare_possibile                                                exists-trace verified  30 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  5 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  17 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  50 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  5 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_CODICE]  (4s)
+   ingresso_regolare_possibile                                                exists-trace verified  29 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  5 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  5 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  37 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  5 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_CODICE PRECALCOLO]  (16s)
+   ingresso_regolare_possibile                                                exists-trace verified  30 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 22 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 32 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  50 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  18 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_CODICE COMPLEANNO]  (20s)
+   ingresso_regolare_possibile                                                exists-trace verified  30 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 22 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 32 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  54 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   falsified 22 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_CODICE COMPLEANNO SENZA_FURTI]  (18s)
+   ingresso_regolare_possibile                                                exists-trace verified  30 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   falsified 21 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   falsified 33 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  27 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   falsified 21 passi
+
+== 02_invito_e_ingresso  [FIX_RICHIESTA FIX_CODICE COMPLEANNO INVITO_AUTENTICO]  (5s)
+   ingresso_regolare_possibile                                                exists-trace verified  31 passi
+   chi_entra_e_la_persona_del_codice                                          all-traces   verified  9 passi
+   chi_entra_finisce_nel_gruppo_giusto                                        all-traces   verified  4 passi
+   entra_solo_con_invito_valido                                               all-traces   verified  41 passi
+   scambio_di_persona_solo_con_un_complice_dentro                             all-traces   verified  9 passi
+
+== 03_buste  [base]  (15s)
+   una_busta_arriva_e_si_legge                                                exists-trace verified  6 passi
+   si_scrive_anche_dopo_una_rimozione                                         exists-trace verified  10 passi
+   si_scrive_anche_dopo_un_blocco                                             exists-trace verified  8 passi
+   lo_storico_si_rispedisce                                                   exists-trace verified  8 passi
+   buste_solo_a_telefoni_di_membri                                            all-traces   verified  36 passi
+   il_contenuto_esce_solo_da_una_busta_per_un_telefono_in_mano_a_chi_attacca  all-traces   verified  21 passi
+   nessuna_busta_nuova_per_un_ex_membro                                       all-traces   verified  19 passi
+   un_ex_membro_non_legge_le_buste_nuove                                      all-traces   verified  19 passi
+   nessuna_busta_nuova_per_un_telefono_bloccato                               all-traces   falsified 10 passi
+   un_telefono_bloccato_non_legge_le_buste_nuove                              all-traces   falsified 19 passi
+
+== 03_buste  [AIUTO_ANCHE_IN_ATTESA]  (91s)
+   una_busta_arriva_e_si_legge                                                exists-trace verified  8 passi
+   si_scrive_anche_dopo_una_rimozione                                         exists-trace verified  16 passi
+   si_scrive_anche_dopo_un_blocco                                             exists-trace verified  8 passi
+   lo_storico_si_rispedisce                                                   exists-trace verified  16 passi
+   buste_solo_a_telefoni_di_membri                                            all-traces   verified  56 passi
+   il_contenuto_esce_solo_da_una_busta_per_un_telefono_in_mano_a_chi_attacca  all-traces   verified  29 passi
+   nessuna_busta_nuova_per_un_ex_membro                                       all-traces   falsified 16 passi
+   un_ex_membro_non_legge_le_buste_nuove                                      all-traces   falsified 32 passi
+   nessuna_busta_nuova_per_un_telefono_bloccato                               all-traces   falsified 16 passi
+   un_telefono_bloccato_non_legge_le_buste_nuove                              all-traces   falsified 32 passi
+
+== 03_buste  [BLOCCHI_CON_GLI_EVENTI]  (3s)
+   una_busta_arriva_e_si_legge                                                exists-trace verified  6 passi
+   si_scrive_anche_dopo_una_rimozione                                         exists-trace verified  10 passi
+   si_scrive_anche_dopo_un_blocco                                             exists-trace verified  10 passi
+   lo_storico_si_rispedisce                                                   exists-trace verified  8 passi
+   buste_solo_a_telefoni_di_membri                                            all-traces   verified  36 passi
+   il_contenuto_esce_solo_da_una_busta_per_un_telefono_in_mano_a_chi_attacca  all-traces   verified  21 passi
+   nessuna_busta_nuova_per_un_ex_membro                                       all-traces   verified  19 passi
+   un_ex_membro_non_legge_le_buste_nuove                                      all-traces   verified  19 passi
+   nessuna_busta_nuova_per_un_telefono_bloccato                               all-traces   verified  13 passi
+   un_telefono_bloccato_non_legge_le_buste_nuove                              all-traces   verified  13 passi
+
+== 04_nuovo_telefono  [base]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  10 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   falsified 14 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [SENZA_FURTI]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  10 passi
+   le_24_parole_non_escono                                                    all-traces   verified  2 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  7 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   falsified 9 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [PRECALCOLO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  11 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   falsified 10 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   falsified 16 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [QR_ANDATA PRECALCOLO]  (3s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  10 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   falsified 10 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [QR_RITORNO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  11 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  5 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [QR_ANDATA QR_RITORNO PRECALCOLO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  11 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  5 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [FIX_CODICE_DOPO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  11 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  5 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [FIX_CODICE_DOPO PRECALCOLO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  12 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  8 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   falsified 10 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  5 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace verified  9 passi
+
+== 04_nuovo_telefono  [FIX_POP]  (1s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  10 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  16 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   verified  7 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  3 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace falsified 15 passi
+
+== 04_nuovo_telefono  [FIX_POP PRECALCOLO]  (2s)
+   strada_A_possibile                                                         exists-trace verified  7 passi
+   strada_B_possibile                                                         exists-trace verified  11 passi
+   le_24_parole_non_escono                                                    all-traces   verified  3 passi
+   solo_le_24_parole_aggiungono_un_telefono                                   all-traces   verified  16 passi
+   si_aggiunge_il_dispositivo_giusto                                          all-traces   falsified 14 passi
+   il_dispositivo_nuovo_entra_nella_identita_giusta                           all-traces   verified  3 passi
+   la_prova_di_possesso_si_puo_riusare_altrove                                exists-trace falsified 15 passi
+
+ESITO: tutti i 220 esiti coincidono con quelli attesi.

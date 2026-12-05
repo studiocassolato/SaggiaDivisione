@@ -1,0 +1,195 @@
+/*
+ * SaggiaDivisione - modello formale 1 di 4
+ * Accesso al relay con challenge (S1) e firme legate allo scopo (E2, E8)
+ *
+ * Regole di riferimento: docs/PROTOCOL.md al commit 59e2f8a.
+ *   E2  firma di un evento      = Ed25519( 'evento'  || eventId ),  eventId = hash( contesto || intestazione )
+ *   E8  firma di un altro oggetto = Ed25519( prefisso || hash( prefisso || byte dell'oggetto ) )
+ *   S1  il dispositivo firma una challenge del relay: casuale, monouso, legata all'identita' del relay
+ *
+ * Chi attacca: controlla tutta la rete (legge, blocca, cambia e inventa messaggi), puo' gestire
+ * relay propri con il nome che vuole, e puo' rubare le chiavi di qualunque dispositivo (regola
+ * Chiave_Rivelata): le proprieta' valgono per le chiavi NON rubate.
+ *
+ * Cosa NON c'e' qui: TLS. Il modello prova chi ha firmato che cosa, non a chi appartiene la
+ * connessione dopo la firma: quello resta compito di TLS (S1 dice "sopra TLS").
+ *
+ * Varianti (opzione -D di tamarin-prover):
+ *   (nessuna)            le regole come sono scritte
+ *   SENZA_LEGAME_RELAY   la challenge firmata non contiene l'identita' del relay
+ *   FIRMA_OPACA          il telefono firma i byte che il relay gli passa, senza comporli lui
+ *                        (e' quello che fa oggi il simulatore: review RTC-16)
+ *   SENZA_PREFISSI       stesse firme, ma senza prefisso di scopo
+ * Le varianti si usano una alla volta.
+ */
+theory SD_Accesso_e_Scopi
+begin
+
+builtins: signing, hashing
+
+/* ------------------------------------------------------------------ che cosa si firma */
+
+// mChallenge(R, n): i byte che il telefono firma per la challenge n del relay R.
+// mEvento(x), mLista(x), mInvito(x): i byte firmati per un evento, una lista, un invito.
+#ifdef not SENZA_LEGAME_RELAY & not SENZA_PREFISSI
+macros:
+  mChallenge(R, n) = <'challenge', h(<'challenge', R, n>)>,
+  mEvento(x)       = <'evento', h(<'ctx_evento', x>)>,
+  mLista(x)        = <'lista', h(<'lista', x>)>,
+  mInvito(x)       = <'invito', h(<'invito', x>)>
+#endif
+#ifdef SENZA_LEGAME_RELAY
+macros:
+  mChallenge(R, n) = <'challenge', h(<'challenge', n>)>,
+  mEvento(x)       = <'evento', h(<'ctx_evento', x>)>,
+  mLista(x)        = <'lista', h(<'lista', x>)>,
+  mInvito(x)       = <'invito', h(<'invito', x>)>
+#endif
+#ifdef SENZA_PREFISSI
+macros:
+  mChallenge(R, n) = h(<R, n>),
+  mEvento(x)       = h(x),
+  mLista(x)        = h(x),
+  mInvito(x)       = h(x)
+#endif
+
+// Verifica di una firma: passa solo se l'equazione di Ed25519 torna.
+restriction Uguale:
+  "All a b #i. Uguale(a, b)@i ==> a = b"
+
+/* ------------------------------------------------------------------ chiavi */
+
+// Una chiave di firma onesta: di un dispositivo oppure di una radice (24 parole).
+rule Chiave_Onesta:
+  [ Fr(~k) ]
+  --[ ChiaveOnesta(pk(~k)) ]->
+  [ !Chiave(~k), Out(pk(~k)) ]
+
+// Furto della chiave (telefono rubato e sbloccato, 24 parole copiate).
+rule Chiave_Rivelata:
+  [ !Chiave(~k) ]
+  --[ Rivelata(pk(~k)) ]->
+  [ Out(~k) ]
+
+/* ------------------------------------------------------------------ relay onesto (S1) */
+
+// Un relay onesto ha un'identita' pubblica $R (nella pratica: indirizzo e chiave pubblica).
+// Il relay emette una challenge casuale e monouso.
+rule Relay_Challenge:
+  [ Fr(~n) ]
+  --[ ChallengeEmessa($R, ~n) ]->
+  [ ChallengeAperta($R, ~n), Out(~n) ]
+
+// Il relay accetta la risposta: la firma deve essere quella della challenge che LUI ha emesso,
+// con dentro la SUA identita'. La challenge si consuma (fatto lineare): vale una volta sola.
+rule Relay_Accetta:
+  [ ChallengeAperta($R, ~n), In(<p, s>) ]
+  --[ RelayAccetta($R, p, ~n)
+    , Accettato('challenge', p, <$R, ~n>)
+    , Uguale(verify(s, mChallenge($R, ~n), p), true) ]->
+  [ ]
+
+/* ------------------------------------------------------------------ cosa firma una chiave onesta */
+
+// 1. La challenge. Il telefono si collega al relay X (qualunque: anche uno di chi attacca) e
+//    riceve dalla rete il valore n. X e' il relay a cui il telefono SA di essere collegato.
+#ifdef not FIRMA_OPACA
+rule Firma_Challenge:
+  [ !Chiave(~k), In(<X, n>) ]
+  --[ Firmato('challenge', pk(~k), <X, n>) ]->
+  [ Out(sign(mChallenge(X, n), ~k)) ]
+#endif
+// Variante: il telefono firma i byte che gli passa il relay, senza comporli lui.
+#ifdef FIRMA_OPACA
+rule Firma_Challenge:
+  [ !Chiave(~k), In(c) ]
+  --[ FirmatoOpaco(pk(~k), c) ]->
+  [ Out(sign(c, ~k)) ]
+#endif
+
+// 2. Un evento (E2). Il tipo $t e' pubblico; il contenuto ~c e' una decisione presa su quel
+//    telefono (per questo e' un valore nuovo): chi attacca non lo sceglie.
+rule Firma_Evento:
+  let x = <$t, ~c> in
+  [ !Chiave(~k), Fr(~c) ]
+  --[ Firmato('evento', pk(~k), x) ]->
+  [ Out(<x, sign(mEvento(x), ~k)>) ]
+
+// 3. Una lista d'accesso (S1): la firma il dispositivo principale del proprietario, o la radice.
+//    Dentro ci sono il relay a cui e' destinata e il contenuto ~l.
+rule Firma_Lista:
+  let x = <$R, ~l> in
+  [ !Chiave(~k), Fr(~l) ]
+  --[ Firmato('lista', pk(~k), x) ]->
+  [ Out(<x, sign(mLista(x), ~k)>) ]
+
+// 4. Un invito (S8): gruppo e identificativo casuale.
+rule Firma_Invito:
+  let x = <$G, ~i> in
+  [ !Chiave(~k), Fr(~i) ]
+  --[ Firmato('invito', pk(~k), x) ]->
+  [ Out(<x, sign(mInvito(x), ~k)>) ]
+
+/* ------------------------------------------------------------------ chi verifica */
+
+// Un telefono (o il relay) verifica una firma per uno scopo preciso su un contenuto x arrivato
+// dalla rete. Il contenuto e' qualunque: e' proprio cio' che chi attacca vorrebbe far passare.
+rule Verifica_Evento:
+  [ In(<p, x, s>) ]
+  --[ Accettato('evento', p, x), Uguale(verify(s, mEvento(x), p), true) ]->
+  [ ]
+
+rule Verifica_Lista:
+  [ In(<p, x, s>) ]
+  --[ Accettato('lista', p, x), Uguale(verify(s, mLista(x), p), true) ]->
+  [ ]
+
+rule Verifica_Invito:
+  [ In(<p, x, s>) ]
+  --[ Accettato('invito', p, x), Uguale(verify(s, mInvito(x), p), true) ]->
+  [ ]
+
+/* ------------------------------------------------------------------ il modello non e' vuoto */
+
+// Senza questi controlli una proprieta' potrebbe risultare vera solo perche' nel modello
+// non succede mai nulla.
+lemma si_puo_accedere: exists-trace
+  "Ex R p n #i. RelayAccetta(R, p, n)@i & (Ex #o. ChiaveOnesta(p)@o) & not (Ex #r. Rivelata(p)@r)"
+
+lemma si_puo_accettare_un_evento: exists-trace
+  "Ex p x #i. Accettato('evento', p, x)@i & (Ex #o. ChiaveOnesta(p)@o) & not (Ex #r. Rivelata(p)@r)"
+
+lemma si_puo_accettare_una_lista: exists-trace
+  "Ex p x #i. Accettato('lista', p, x)@i & (Ex #o. ChiaveOnesta(p)@o) & not (Ex #r. Rivelata(p)@r)"
+
+lemma si_puo_accettare_un_invito: exists-trace
+  "Ex p x #i. Accettato('invito', p, x)@i & (Ex #o. ChiaveOnesta(p)@o) & not (Ex #r. Rivelata(p)@r)"
+
+/* ------------------------------------------------------------------ proprieta' */
+
+// P1. Un relay onesto ammette un dispositivo solo se QUEL dispositivo ha firmato la challenge
+//     di QUEL relay, con QUEL valore casuale (a meno che la chiave sia stata rubata).
+#ifdef not FIRMA_OPACA
+lemma accesso_solo_con_la_challenge_di_questo_relay:
+  "All R p n #i.
+      RelayAccetta(R, p, n)@i & (Ex #o. ChiaveOnesta(p)@o)
+    ==> (Ex #j. Firmato('challenge', p, <R, n>)@j & j < i)
+      | (Ex #r. Rivelata(p)@r)"
+#endif
+
+// P2. Una challenge vale una volta sola.
+lemma challenge_monouso:
+  "All R p q n #i #j.
+      RelayAccetta(R, p, n)@i & RelayAccetta(R, q, n)@j ==> #i = #j"
+
+// P3. Una firma fatta per uno scopo non vale per un altro: se una firma di una chiave onesta
+//     viene accettata come evento, lista o invito con contenuto x, allora quella chiave ha
+//     davvero firmato un oggetto di quel tipo con quel contenuto (a meno che sia stata rubata).
+//     In particolare la firma di una challenge non diventa mai un evento, una lista o un invito.
+lemma una_firma_vale_solo_per_il_suo_scopo:
+  "All s p x #i.
+      Accettato(s, p, x)@i & not (s = 'challenge') & (Ex #o. ChiaveOnesta(p)@o)
+    ==> (Ex #j. Firmato(s, p, x)@j & j < i)
+      | (Ex #r. Rivelata(p)@r)"
+
+end

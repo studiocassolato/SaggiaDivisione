@@ -1,0 +1,307 @@
+/*
+ * SaggiaDivisione - modello formale 4 di 4
+ * Aggiunta di un telefono con le 24 parole (§12, I2)
+ *
+ * Regole di riferimento: docs/PROTOCOL.md al commit 59e2f8a.
+ *   I2   AddDevice vale solo se firmato dalla radice (le 24 parole). Porta la prova di possesso:
+ *        la firma del dispositivo, con il prefisso della richiesta di arruolamento, sulle
+ *        proprie chiavi pubbliche.
+ *   §12  strada A: le 24 parole si digitano sul dispositivo nuovo.
+ *        strada B: il dispositivo nuovo mostra una richiesta di arruolamento (chiavi pubbliche e
+ *        prova di possesso) "come QR o testo"; la persona la apre su un suo telefono gia' fidato,
+ *        confronta il codice breve sui due schermi, digita li' le 24 parole; il telefono firma
+ *        l'AddDevice e lo restituisce al nuovo "come QR o testo".
+ *
+ * Le persone: $U ha le sue 24 parole (la radice ~r), un telefono fidato e, nella strada B, un
+ * dispositivo nuovo fra le mani. userId = hash(chiave pubblica della radice).
+ * Per semplicita' ogni dispositivo ha una sola chiave ~d (nel protocollo sono due, firma e
+ * cifratura: la prova di possesso le copre entrambe, qui ne copre una).
+ *
+ * Chi attacca controlla la rete e il relay: tutto cio' che viaggia "come testo" lo legge e lo
+ * puo' sostituire. Un QR inquadrato da uno schermo all'altro, nelle mani della stessa persona,
+ * non si puo' sostituire. Puo' rubare un telefono (Telefono_Rubato) e, caso estremo, le 24
+ * parole (Parole_Rubate). Puo' crearsi identita' e dispositivi propri.
+ *
+ * Il codice breve: come nel modello 2, due codici sono "uguali" solo se nascono dagli stessi
+ * dati; la variante PRECALCOLO da' a chi attacca una tabella di richieste proprie, preparata
+ * prima, in cui ne trova una con lo stesso codice di qualunque richiesta altrui.
+ * La bozza non dice da quali dati nasce il codice della strada B (review RTC-13): qui si
+ * assume il caso migliore, cioe' che copra tutta la richiesta.
+ *
+ * Varianti (opzione -D; si possono combinare):
+ *   (nessuna)         bozza 0.7, andata e ritorno "come testo"
+ *   QR_ANDATA         la richiesta passa dal nuovo al fidato con un QR
+ *   QR_RITORNO        l'AddDevice torna dal fidato al nuovo con un QR
+ *   FIX_CODICE_DOPO   rimedio: un secondo confronto DOPO il ritorno, su un codice che copre la
+ *                     richiesta e l'identita' in cui il nuovo dispositivo sta entrando
+ *   FIX_POP           rimedio: la prova di possesso copre anche lo userId (che il dispositivo
+ *                     nuovo legge con un QR dal telefono fidato prima di cominciare)
+ *   PRECALCOLO        chi attacca ha la tabella
+ *   SENZA_FURTI       a nessuno vengono rubate parole o telefoni
+ */
+theory SD_Nuovo_Telefono
+begin
+
+builtins: signing, hashing
+
+functions: codice/1
+
+macros:
+  mEvento(x)       = <'evento', h(<'ctx_evento', x>)>,
+  mArruolamento(x) = <'arruolamento', h(<'arruolamento', x>)>
+
+// Su che cosa e' fatta la prova di possesso.
+#ifdef not FIX_POP
+macros: mPop(pkd, uid) = mArruolamento(pkd)
+#endif
+#ifdef FIX_POP
+macros: mPop(pkd, uid) = mArruolamento(<pkd, uid>)
+#endif
+
+restriction Uguale:
+  "All a b #i. Uguale(a, b)@i ==> a = b"
+
+/* ------------------------------------------------------------------ prima installazione */
+
+// L'app genera la radice, mostra le 24 parole, crea la chiave del dispositivo; la radice firma
+// il primo AddDevice e viene cancellata dal telefono: resta solo sulla carta di $U.
+rule Prima_Installazione:
+  let uid = h(pk(~r))
+      pop = sign(mPop(pk(~d), uid), ~d)
+      add = <'AddDevice', uid, pk(~d), pop>
+  in
+  [ Fr(~r), Fr(~d) ]
+  --[ Persona($U, uid), UnaSola($U), LeParoleDi($U, ~r)
+    , Arruolato($U, uid, pk(~d)), MioDispositivo($U, pk(~d)) ]->
+  [ !Parole($U, ~r), !Fidato($U, ~d), !SoChiSono($U, uid)
+  , Out(<pk(~r), add, sign(mEvento(add), ~r)>) ]
+
+restriction una_identita_per_persona:
+  "All U #i #j. UnaSola(U)@i & UnaSola(U)@j ==> #i = #j"
+
+rule Telefono_Rubato:
+  [ !Fidato($U, ~d) ]
+  --[ TelefonoRubato($U, pk(~d)) ]->
+  [ Out(~d) ]
+
+rule Parole_Rubate:
+  [ !Parole($U, ~r) ]
+  --[ ParoleRubate($U) ]->
+  [ Out(~r) ]
+
+// Variante: nessun furto, mai. Serve a mostrare che un attacco non dipende da chiavi rubate.
+#ifdef SENZA_FURTI
+restriction nessun_furto:
+  "not (Ex V #r. ParoleRubate(V)@r) & not (Ex V p #r. TelefonoRubato(V, p)@r)"
+#endif
+
+/* ------------------------------------------------------------------ strada A */
+
+// $U digita le 24 parole sul dispositivo nuovo, che firma da se' il proprio AddDevice.
+rule Strada_A:
+  let uid = h(pk(~r))
+      pop = sign(mPop(pk(~d), uid), ~d)
+      add = <'AddDevice', uid, pk(~d), pop>
+  in
+  [ !Parole($U, ~r), Fr(~d) ]
+  --[ Arruolato($U, uid, pk(~d)), ArruolatoA($U, uid, pk(~d)), MioDispositivo($U, pk(~d)) ]->
+  [ !Fidato($U, ~d)
+  , Out(<add, sign(mEvento(add), ~r)>) ]
+
+/* ------------------------------------------------------------------ strada B */
+
+// B1. Il dispositivo nuovo, nelle mani di $U, crea la sua chiave e mostra la richiesta
+//     (chiave pubblica e prova di possesso) e il codice breve. La richiesta e' pubblica.
+#ifdef not FIX_POP
+rule B1_Nuovo_Mostra_La_Richiesta:
+  let q = <pk(~d), sign(mPop(pk(~d), 'nessuno'), ~d)>
+  in
+  [ Fr(~d) ]
+  --[ MioDispositivo($U, pk(~d)), Richiesta($U, q) ]->
+  [ !Nuovo($U, ~d, q, 'nessuno'), Out(q) ]
+#endif
+// Con FIX_POP il dispositivo nuovo legge prima lo userId dal telefono fidato (QR) e lo mette
+// dentro la prova di possesso.
+#ifdef FIX_POP
+rule B1_Nuovo_Mostra_La_Richiesta:
+  let q = <pk(~d), sign(mPop(pk(~d), uid), ~d)>
+  in
+  [ Fr(~d), !SoChiSono($U, uid) ]
+  --[ MioDispositivo($U, pk(~d)), Richiesta($U, q) ]->
+  [ !Nuovo($U, ~d, q, uid), Out(q) ]
+#endif
+
+// B2. Il telefono fidato riceve una richiesta, ne verifica la prova di possesso e mostra il
+//     codice; $U lo confronta con quello sullo schermo del dispositivo nuovo, digita le 24
+//     parole, e il telefono firma l'AddDevice.
+#ifdef not QR_ANDATA
+rule B2_Fidato_Firma:
+  let uid = h(pk(~r))
+      qx  = <pkd, pop>
+      add = <'AddDevice', uid, pkd, pop>
+  in
+  [ !Parole($U, ~r), !Fidato($U, ~dT), !Nuovo($U, ~dN, q, w), In(qx) ]
+  --[ Arruolato($U, uid, pkd), ArruolatoB($U, uid, pkd)
+    , ConfrontoCodice(qx, q)
+    , Uguale(verify(pop, mPop(pkd, uid), pkd), true) ]->
+  [ !SchermoFidato($U, <qx, uid>)
+  , !RispostaSulloSchermo($U, pk(~r), sign(mEvento(add), ~r))
+  , Out(<pk(~r), add, sign(mEvento(add), ~r)>) ]
+#endif
+#ifdef QR_ANDATA
+rule B2_Fidato_Firma:
+  let uid = h(pk(~r))
+      q   = <pkd, pop>
+      add = <'AddDevice', uid, pkd, pop>
+  in
+  [ !Parole($U, ~r), !Fidato($U, ~dT), !Nuovo($U, ~dN, q, w) ]
+  --[ Arruolato($U, uid, pkd), ArruolatoB($U, uid, pkd)
+    , ConfrontoCodice(q, q)
+    , Uguale(verify(pop, mPop(pkd, uid), pkd), true) ]->
+  [ !SchermoFidato($U, <q, uid>)
+  , !RispostaSulloSchermo($U, pk(~r), sign(mEvento(add), ~r))
+  , Out(<pk(~r), add, sign(mEvento(add), ~r)>) ]
+#endif
+
+#ifdef not PRECALCOLO
+restriction codici_uguali_solo_da_dati_uguali:
+  "All a b #i. ConfrontoCodice(a, b)@i ==> a = b"
+#endif
+// La tabella: richieste di chi attacca (chiave sua, prova di possesso sua) preparate prima.
+// Serve solo se nella richiesta non c'e' nulla che chi attacca non possa scegliere.
+#ifdef PRECALCOLO
+rule Tabella:
+  [ Fr(~y) ]
+  --[ Tabella(~y) ]->
+  [ Out(~y) ]
+#endif
+#ifdef PRECALCOLO & not FIX_POP
+restriction codici_con_tabella:
+  "All a b #i. ConfrontoCodice(a, b)@i ==>
+        a = b
+      | (Ex y #j. Tabella(y)@j & j < i & a = <pk(y), sign(mArruolamento(pk(y)), y)>)"
+#endif
+// Con FIX_POP la richiesta contiene lo userId della vittima: la tabella si puo' ancora
+// preparare, ma solo contro una persona precisa, di cui si conosce gia' lo userId.
+#ifdef PRECALCOLO & FIX_POP
+restriction codici_con_tabella:
+  "All a b #i. ConfrontoCodice(a, b)@i ==>
+        a = b
+      | (Ex y u #j. Tabella(y)@j & j < i & a = <pk(y), sign(mArruolamento(<pk(y), u>), y)>)"
+#endif
+
+// B3. Il dispositivo nuovo riceve un AddDevice per la PROPRIA chiave, ne verifica la firma con la
+//     radice indicata e da quel momento si considera un dispositivo di quella identita'.
+#ifdef not QR_RITORNO & not FIX_CODICE_DOPO & not FIX_POP
+rule B3_Nuovo_Riceve:
+  let uidx = h(pkr)
+      q    = <pk(~d), pop>
+      add  = <'AddDevice', uidx, pk(~d), pop>
+  in
+  [ !Nuovo($U, ~d, q, w), In(<pkr, sadd>) ]
+  --[ NuovoArruolato($U, pk(~d), uidx)
+    , Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ ]
+#endif
+// Ritorno con QR: la risposta e' quella sullo schermo del telefono fidato di $U.
+#ifdef QR_RITORNO
+rule B3_Nuovo_Riceve:
+  let uidx = h(pkr)
+      q    = <pk(~d), pop>
+      add  = <'AddDevice', uidx, pk(~d), pop>
+  in
+  [ !Nuovo($U, ~d, q, w), !RispostaSulloSchermo($U, pkr, sadd) ]
+  --[ NuovoArruolato($U, pk(~d), uidx)
+    , Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ ]
+#endif
+// Secondo confronto: dopo il ritorno il dispositivo nuovo mostra il codice di (richiesta,
+// identita' ricevuta), il telefono fidato quello di (richiesta firmata, propria identita').
+// Qui la tabella non serve: da un lato c'e' la chiave appena creata dal dispositivo nuovo,
+// dall'altro lo userId della persona; chi attacca non puo' far variare nessuno dei due.
+#ifdef FIX_CODICE_DOPO & not QR_RITORNO
+rule B3_Nuovo_Riceve:
+  let uidx = h(pkr)
+      q    = <pk(~d), pop>
+      add  = <'AddDevice', uidx, pk(~d), pop>
+  in
+  [ !Nuovo($U, ~d, q, w), In(<pkr, sadd>), !SchermoFidato($U, c) ]
+  --[ NuovoArruolato($U, pk(~d), uidx)
+    , Uguale(<q, uidx>, c)
+    , Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ ]
+#endif
+// Con FIX_POP il dispositivo nuovo sa gia' in quale identita' deve entrare e accetta solo quella.
+#ifdef FIX_POP & not QR_RITORNO & not FIX_CODICE_DOPO
+rule B3_Nuovo_Riceve:
+  let q    = <pk(~d), pop>
+      add  = <'AddDevice', uid, pk(~d), pop>
+  in
+  [ !Nuovo($U, ~d, q, uid), In(<pkr, sadd>) ]
+  --[ NuovoArruolato($U, pk(~d), uid)
+    , Uguale(uid, h(pkr))
+    , Uguale(verify(sadd, mEvento(add), pkr), true) ]->
+  [ ]
+#endif
+
+/* ------------------------------------------------------------------ chiunque verifichi un AddDevice */
+
+// Un altro telefono, o un relay, riceve un AddDevice e lo accetta se la firma e' della radice
+// di quella identita' e la prova di possesso e' valida (I2).
+rule Verifica_AddDevice:
+  let uidx = h(pkr)
+      add  = <'AddDevice', uidx, pkd, pop>
+  in
+  [ In(<pkr, pkd, pop, sadd>) ]
+  --[ DispositivoAccettato(uidx, pkd)
+    , Uguale(verify(sadd, mEvento(add), pkr), true)
+    , Uguale(verify(pop, mPop(pkd, uidx), pkd), true) ]->
+  [ ]
+
+/* ------------------------------------------------------------------ il modello non e' vuoto */
+
+lemma strada_A_possibile: exists-trace
+  "Ex U uid pkd #i #j. ArruolatoA(U, uid, pkd)@i & DispositivoAccettato(uid, pkd)@j
+      & not (Ex V #r. ParoleRubate(V)@r) & not (Ex V p #r. TelefonoRubato(V, p)@r)"
+
+lemma strada_B_possibile: exists-trace
+  "Ex U uid pkd #i #j #k #p. ArruolatoB(U, uid, pkd)@i & NuovoArruolato(U, pkd, uid)@j
+      & DispositivoAccettato(uid, pkd)@k & Persona(U, uid)@p
+      & not (Ex V #r. ParoleRubate(V)@r) & not (Ex V x #r. TelefonoRubato(V, x)@r)
+      & (All V u2 p2 #x. ArruolatoB(V, u2, p2)@x ==> #x = #i)
+      & (All V q2 #x #y. Richiesta(V, q2)@x & Richiesta(V, q2)@y ==> #x = #y)"
+
+/* ------------------------------------------------------------------ proprieta' */
+
+// T1. Le 24 parole restano segrete: ne' la rete ne' un telefono rubato le rivelano.
+lemma le_24_parole_non_escono:
+  "All U r #i #k. LeParoleDi(U, r)@i & K(r)@k ==> (Ex #j. ParoleRubate(U)@j)"
+
+// T2. Solo le 24 parole aggiungono un telefono: se un AddDevice per l'identita' di una persona
+//     viene accettato, quel telefono lo ha aggiunto lei con le sue parole (a meno che le parole
+//     siano state rubate). Un telefono rubato non basta.
+lemma solo_le_24_parole_aggiungono_un_telefono:
+  "All uid pkd #i. DispositivoAccettato(uid, pkd)@i & (Ex U #p. Persona(U, uid)@p)
+    ==> (Ex U #j. Arruolato(U, uid, pkd)@j & j < i)
+      | (Ex U #p #r. Persona(U, uid)@p & ParoleRubate(U)@r)"
+
+// T3. Strada B, andata: il telefono che la persona aggiunge alla propria identita' e' proprio
+//     il dispositivo che ha fra le mani, non uno di chi attacca.
+lemma si_aggiunge_il_dispositivo_giusto:
+  "All U uid pkd #i. ArruolatoB(U, uid, pkd)@i ==> (Ex #j. MioDispositivo(U, pkd)@j)"
+
+// T4. Strada B, ritorno: il dispositivo nuovo finisce nell'identita' della persona che lo ha
+//     fra le mani, non in quella di chi attacca.
+lemma il_dispositivo_nuovo_entra_nella_identita_giusta:
+  "All U pkd uidx #i. NuovoArruolato(U, pkd, uidx)@i ==> (Ex #p. Persona(U, uidx)@p)"
+
+// T5. La prova di possesso dice solo "ho la chiave segreta", non "voglio entrare in questa
+//     identita'". Si chiede se la chiave del dispositivo di una persona puo' essere accettata
+//     come dispositivo di un'ALTRA identita' senza alcun furto (review RTC-21).
+//     E' una domanda di esistenza: "verified" vuol dire che il riuso e' possibile.
+lemma la_prova_di_possesso_si_puo_riusare_altrove: exists-trace
+  "Ex U pkd uidx #i #j. MioDispositivo(U, pkd)@i & DispositivoAccettato(uidx, pkd)@j
+      & not (Ex #p. Persona(U, uidx)@p)
+      & not (Ex V #r. ParoleRubate(V)@r) & not (Ex V x #r. TelefonoRubato(V, x)@r)"
+
+end
