@@ -1,0 +1,8 @@
+# lo strumento TLC si scarica a parte (vedi README.md)
+tla2tools.jar
+# file di lavoro di TLC e degli script
+states/
+*_TTrace_*
+*._campione.cfg
+*._controprova.cfg
+__pycache__/

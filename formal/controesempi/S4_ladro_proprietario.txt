@@ -1,0 +1,48 @@
+Configurazione: S4_ladro_proprietario   (TLC con un solo processore: la traccia ha la lunghezza minima)
+Violazione: P4: il proprietario non riesce piu' a rimuovere qualcuno
+Come leggere: il passo 1 e' la storia iniziale; ogni passo dopo e' una mossa.
+  evento = <<numero, tipo, chi firma, posto1, posto2, utente, bersaglio, [auth, past, ph, chi]>>
+  tipo: CG crea gruppo, Add aggiunge, Rem rimuove, Exp spesa, Pay registra pagamento, Conf conferma, Void annulla pagamento
+  auth = -1 oppure ph = TRUE: cita un hash che non esiste;  chi: h onesto, t ladro, m utente malevolo
+
+--- passo 1 (Initial)
+    << 1, "CG", "a1", "mA", "-", "-", 0, [auth |-> 0, past |-> {}, ph |-> FALSE, chi |-> "h"] >>
+    << 2, "Add", "a1", "mB", "-", "B", 0, [auth |-> 1, past |-> {1}, ph |-> FALSE, chi |-> "h"] >>
+    << 3, "Add", "a1", "mC", "-", "C", 0, [auth |-> 2, past |-> {1, 2}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 2 (Steal)
+    RUBATI {"a2"}
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 3 (AdvSign)
+    NUOVO EVENTO << 4, "Add", "a2", "mD", "-", "-", 0, [auth |-> -1, past |-> {}, ph |-> FALSE, chi |-> "t"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mC |-> "C"]
+      inAttesa = {4}
+      lacunaRegistro = TRUE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "P4: il proprietario non riesce piu' a rimuovere qualcuno">>
