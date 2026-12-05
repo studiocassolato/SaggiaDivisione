@@ -100,10 +100,9 @@ describe('blocchi e conferme', () => {
     w.syncAll();
     const st = c1.state(g);
     const iv = st.intervals.find((i) => i.user === bruno.userId)!;
-    // un Leave chiude solo un soggiorno ancora aperto, o uno chiuso da un anello che lo conosceva: qui la rimozione
-    // non conosceva i due Leave, quindi chiude solo lei (red team RTC-04)
-    expect(iv.closures.sort()).toEqual([rm.id]);
-    void l1; void l2;
+    // Leave contemporanei alla rimozione: chiudono anche loro (non conoscono la rimozione). Pesano solo sulle voci
+    // che li conoscono (K2b), quindi non ritirano nulla di già fatto (red team RTC-04, storie piccole P-01)
+    expect(iv.closures.sort()).toEqual([rm.id, l1.id, l2.id].sort());
     expect(iv.end).toBe(3); // l'intervallo lo chiude solo il registro
     expect(suspended(c1, g, e1.id)).toBe(''); // già vista: rilasciata dal testimone
   });

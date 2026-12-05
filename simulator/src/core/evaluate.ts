@@ -337,14 +337,18 @@ function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, ref
   /** review B7-01: un tipo di registro sconosciuto firmato da un telefono principale bloccato, fuori dal suo insieme
    *  accettato (I7) e non ripreso con AcceptControl, è un anello senza azione: non mette in pausa nessuno.
    *  Si decide dalle sole intestazioni: catena `prev` dalla frontiera di ogni blocco che cita il gruppo. */
+  // solo una nota vera della radice del proprietario (firma che verifica, un solo bersaglio). Una copia con firma
+  // inventata non deve riaccendere la pausa (attacco K-03)
+  const rootNoteOn = (e: Ev, x: Ev, type: string) => x.h.type === type && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs.length === 1 && x.h.refs[0] === e.id && rootAuthentic(x);
+  /** un anello annullato dalla radice non ha mai conseguenze, nemmeno "da aggiornare": Annul prevale sempre (C2, verifica NUOVO-07) */
+  const rootAnnulled = (e: Ev) => members.some((x) => rootNoteOn(e, x, 'Annul'));
   const thiefRegistry = (e: Ev): boolean => {
     if (e.h.signer.kind !== 'device') return false;
     const dev = e.h.signer.deviceId;
     const d = ident.devices.get(dev);
     if (!d || !d.blocks.length) return false;
-    // solo una nota vera della radice del proprietario (firma che verifica, un solo bersaglio), e mai se la radice lo
-    // ha anche annullato: Annul prevale sempre (C2). Una copia con firma inventata non deve riaccendere la pausa (attacco K-03)
-    const rootNote = (x: Ev, type: string) => x.h.type === type && x.h.family === 'registry' && x.h.signer.kind === 'root' && x.h.signer.userId === owner && x.h.refs.length === 1 && x.h.refs[0] === e.id && rootAuthentic(x);
+    // e mai se la radice lo ha anche annullato: Annul prevale sempre (C2)
+    const rootNote = (x: Ev, type: string) => rootNoteOn(e, x, type);
     const taken = members.some((x) => rootNote(x, 'AcceptControl')) && !members.some((x) => rootNote(x, 'Annul'));
     if (taken) return false;
     let inside: boolean | null = null;
@@ -388,7 +392,7 @@ function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, ref
     const a = byId.get(h.auth);
     if (a && a.h.family !== 'registry') { set('discarded', 'auth non punta al registro'); continue; }
     if (h.family === 'registry' && h.type === 'CreateGroup') { set('discarded', 'secondo CreateGroup (C0)'); continue; }
-    if (h.family === 'registry' && !knownRegistry.has(tk(e)) && entitled(e) && !thiefRegistry(e)) { toUpdate.add('group'); set('pending', 'tipo di registro sconosciuto (E9)'); continue; }
+    if (h.family === 'registry' && !knownRegistry.has(tk(e)) && entitled(e) && !thiefRegistry(e) && !rootAnnulled(e)) { toUpdate.add('group'); set('pending', 'tipo di registro sconosciuto (E9)'); continue; }
     set('evaluated');
   }
   selfState.set(cg.id, 'evaluated');
@@ -705,9 +709,11 @@ function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, ref
     // "da aggiornare" solo se quel Leave, letto, potrebbe avere effetto: un estraneo, un ex membro o un telefono
     // bloccato non devono poter mettere in pausa il gruppo (red team R-07, E9)
     if (!known && allowed.has(tk(e)) && could) toUpdate.add('group');
-    // un'uscita chiude solo un soggiorno ancora aperto, o uno chiuso da un anello che la conosceva: un Leave firmato
-    // DOPO la rimozione, agganciato al vecchio soggiorno, non chiude nulla (red team RTC-04)
-    const iv = known && could && (could.end === null || inPast(e.id, path[could.end].id)) ? could : undefined;
+    // un'uscita chiude il soggiorno in cui cade, a meno che conosca già l'anello che lo termina: un Leave firmato
+    // DOPO la rimozione, agganciato al vecchio soggiorno, non chiude nulla (red team RTC-04). Un Leave contemporaneo
+    // alla rimozione invece chiude: altrimenti chi esce e intanto viene rimosso potrebbe continuare a scrivere spese
+    // valide dopo la propria uscita (storie piccole, P-01). Tanto un Leave pesa solo sulle voci che lo conoscono (K2b).
+    const iv = known && could && (could.end === null || !inPast(path[could.end].id, e.id)) ? could : undefined;
     if (iv) { iv.closures.push(e.id); leaveEffective.add(e.id); }
     views.set(e.id, { id: e.id, status: 'evaluated', user: u, leaveEffective: !!iv });
   }
@@ -725,8 +731,26 @@ function evaluateOnce(all: Iterable<Ev>, groupId: string, opts: EvalOptions, ref
   // proprietario; se è di un membro attuale, ferma le decisioni ma non la rimozione di quel membro
   // (registryGapAuthors); se è di chi non ha più un posto, o di un telefono bloccato fuori frontiera, non conta.
   const registryGapAuthors = new Set<string>();
+  // ciò che manca davvero sotto un evento, senza passare da eventi di telefoni bloccati fuori frontiera: quelli non
+  // avranno mai azione, quindi ciò che manca sotto di loro non può nascondere un anello (I7, verifica NUOVO-04)
+  const missingBelow = (start: Ev): boolean => {
+    const seen = new Set<Hash>();
+    const stack: Hash[] = [...cites(start)];
+    while (stack.length) {
+      const id = stack.pop()!;
+      if (seen.has(id)) continue;
+      seen.add(id);
+      const x = byId.get(id);
+      if (!x) return true;
+      if (complete(id) || blockedOut(x)) continue;
+      stack.push(...cites(x));
+    }
+    return false;
+  };
   for (const e of gapCands) {
-    if (e.h.family === 'registry') { if (entitled(e)) registryGaps.add('anelli del registro in attesa'); continue; }
+    // un anello in attesa firmato da un telefono bloccato fuori frontiera non conta, e nemmeno uno (per esempio un
+    // Annul del proprietario) che aspetta solo eventi di un telefono così (I7, verifica NUOVO-04)
+    if (e.h.family === 'registry') { if (entitled(e) && !blockedOut(e) && missingBelow(e)) registryGaps.add('anelli del registro in attesa'); continue; }
     const u = userOf(e);
     if (!u || blockedOut(e)) continue;
     if (u === owner) registryGaps.add('anelli del registro in attesa');

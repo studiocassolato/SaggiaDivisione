@@ -51,10 +51,11 @@ Ci sono due strade. In tutte e due servono le 24 parole.
 
 **Strada B: scrivi le parole su un telefono di cui ti fidi già.** Serve quando il dispositivo nuovo è un computer, un browser o un apparecchio sempre acceso, dove non vuoi digitare le parole.
 
-1. Il dispositivo nuovo mostra un codice QR (o un testo da copiare).
-2. Lo apri con il tuo telefono.
+1. Il dispositivo nuovo inquadra un codice QR sul tuo telefono: così sa a quale identità sta per unirsi.
+2. Il dispositivo nuovo mostra a sua volta un codice QR (o un testo da copiare), e tu lo apri con il telefono.
 3. Su entrambi gli schermi compare lo stesso codice breve. Controlli che sia uguale. Serve a evitare che qualcuno ti faccia approvare un dispositivo suo.
 4. Digiti le 24 parole sul telefono. Il telefono firma la riga per il dispositivo nuovo e cancella la chiave maestra.
+5. Il dispositivo nuovo accetta la riga solo se è firmata dalla tua identità, quella del punto 1: nessuno può fargliene arrivare una di un'altra identità.
 
 Puoi avere al massimo quattro dispositivi attivi. Ognuno occupa un "posto" numerato da 1 a 4: per aggiungerne un quinto devi prima bloccarne uno. Se per errore ne metti due nello stesso posto, nessuno dei due riesce più a collegarsi al server finché non ne blocchi uno; quello che avevano già scritto resta valido.
 

@@ -11,10 +11,11 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa due minuti, 338 test)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa due minuti, 363 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
 npm run fuzz:rete # 2.000 partite sulla rete: membri che cambiano, due relay, relay che si comporta male (circa un'ora e dieci nel cloud). NO_SHRINK=1 per fermarsi subito al primo errore senza ridurlo
                   # per rigiocare una partita fallita: FUZZ_SEED e FUZZ_PATH con i valori stampati (es. FUZZ_PATH=148 TRASPORTO_RUNS=2000 NO_SHRINK=1)
+npm run piccole   # tutte le storie piccole fino a 4 mosse, quattro temi (circa 11 minuti nel cloud con 4 processori). PICCOLE_EVENTI=5 per andare più a fondo
 npm run typecheck
 ```
 
@@ -40,6 +41,7 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `src/sim/client.ts` | **Il telefono in rete**: cosa fa un'app onesta con il relay (pubblica, legge, tiene gli stati di consegna, aiuta chi è indietro, controlla la lista, invita, recupera con le 24 parole) |
 | `src/sim/keystore.ts` | Il telefono che si spegne a metà di una firma o a cui viene ripristinato un database vecchio (I9) |
 | `src/sim/riporto.ts` | Proprietario perso: riporto dei saldi in un gruppo nuovo e controllo incrociato (§13.2) |
+| `src/sim/piccole.ts` | Storie piccole esaustive (§17): il gruppo minuscolo, le mosse per tema, tutte le storie fino a N mosse e i controlli su ogni stato e su ogni sottoinsieme di eventi |
 | `test/trasporto-consegne.test.ts` | Buste scadute, riepiloghi, "replicato" e "consegnato a tutti", caselle |
 | `test/trasporto-accesso.test.ts` | Inviti e sala d'attesa, lista d'accesso (anche con un telefono rubato o un relay tornato indietro), cambio di relay |
 | `test/trasporto-recupero.test.ts` | Recupero con le 24 parole, storico per un telefono nuovo, recupero quando mancano informazioni, proprietario perso |
@@ -49,6 +51,9 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `test/attacco-opus.test.ts`, `test/attacco-opus-trasporto.test.ts` | Giro di attacco della sera del 4 dicembre: registro e pagamenti (K-01…K-03) e trasporto (T-01…T-05) |
 | `test/review-post-pr10.test.ts` | Le due review esterne della sera del 4 dicembre (RTC-xx, P-xx), un test per rilievo |
 | `test/audit-telefono.test.ts` | Audit del telefono, del processo che firma e del riporto (TEL-01…TEL-07), un test per rilievo |
+| `test/verifica-correzioni.test.ts` | Audit di verifica delle correzioni (NUOVO-01…NUOVO-10), un test per rilievo |
+| `test/modelli-formali.test.ts` | Risultati dei modelli TLA+ e Tamarin (rami `formal/`) rifatti nel simulatore |
+| `test/piccole.ts`, `test/piccole-*.test.ts` | Le corse delle storie piccole, un file per tema (così sul PC girano in parallelo). Di norma fino a 2 mosse; `PICCOLE_EVENTI` per di più |
 | `test/rete.ts` | Il gruppo standard messo in rete: tutti entrano con un invito, niente copie "magiche" tra telefoni |
 
 ## Le regole d'oro
