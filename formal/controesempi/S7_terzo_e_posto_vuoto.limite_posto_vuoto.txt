@@ -1,0 +1,48 @@
+Configurazione: S7_terzo_e_posto_vuoto.limite_posto_vuoto   (TLC con un solo processore: la traccia ha la lunghezza minima)
+Violazione: P2: un atto firmato da un terzo ha cambiato un pagamento altrui
+Come leggere: il passo 1 e' la storia iniziale; ogni passo dopo e' una mossa.
+  evento = <<numero, tipo, chi firma, posto1, posto2, utente, bersaglio, [auth, past, ph, chi]>>
+  tipo: CG crea gruppo, Add aggiunge, Rem rimuove, Exp spesa, Pay registra pagamento, Conf conferma, Void annulla pagamento
+  auth = -1 oppure ph = TRUE: cita un hash che non esiste;  chi: h onesto, t ladro, m utente malevolo
+
+--- passo 1 (Initial)
+    << 1, "CG", "a1", "mA", "-", "-", 0, [auth |-> 0, past |-> {}, ph |-> FALSE, chi |-> "h"] >>
+    << 2, "Add", "a1", "mB", "-", "B", 0, [auth |-> 1, past |-> {1}, ph |-> FALSE, chi |-> "h"] >>
+    << 3, "Add", "a1", "mD", "-", "-", 0, [auth |-> 2, past |-> {1, 2}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mD |-> "-"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mD |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 2 (HonestSign)
+    NUOVO EVENTO << 4, "Pay", "a1", "mA", "mD", "-", 0, [auth |-> 3, past |-> {1, 2, 3}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mD |-> "-"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {4}
+      annullati = {}
+      saldi = [mA |-> 1, mB |-> 0, mD |-> -1]
+      esito = <<"ok", "ok">>
+--- passo 3 (AdvSign)
+    NUOVO EVENTO << 5, "Void", "b1", "-", "-", "-", 4, [auth |-> 2, past |-> {1, 2, 3, 4}, ph |-> FALSE, chi |-> "m"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mD |-> "-"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {4}
+      saldi = [mA |-> 0, mB |-> 0, mD |-> 0]
+      esito = <<"P2: un atto firmato da un terzo ha cambiato un pagamento altrui", "ok">>

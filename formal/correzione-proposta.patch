@@ -1,0 +1,19 @@
+--- a/simulator/src/core/evaluate.ts
++++ b/simulator/src/core/evaluate.ts
+@@ -726,7 +726,15 @@
+   // (registryGapAuthors); se è di chi non ha più un posto, o di un telefono bloccato fuori frontiera, non conta.
+   const registryGapAuthors = new Set<string>();
+   for (const e of gapCands) {
+-    if (e.h.family === 'registry') { if (entitled(e)) registryGaps.add('anelli del registro in attesa'); continue; }
++    if (e.h.family === 'registry') {
++      // correzione proposta: un evento del registro in attesa non può nascondere un anello se viene da un telefono
++      // bloccato con una frontiera posseduta e sta fuori dal suo insieme accettato (non potrà mai rientrarci)
++      const dev = deviceOf(e);
++      const fuori = !!dev && blockedOut(e) && !acceptControl.has(e.id)
++        && ident.devices.get(dev)!.blocks.some((b) => { const f = b.h.payload?.frontiers?.[groupId]; return f !== undefined && inV.has(f); });
++      if (entitled(e) && !fuori) registryGaps.add('anelli del registro in attesa');
++      continue;
++    }
+     const u = userOf(e);
+     if (!u || blockedOut(e)) continue;
+     if (u === owner) registryGaps.add('anelli del registro in attesa');

@@ -1,0 +1,61 @@
+Configurazione: S2_membro_malevolo.limite_testimone   (TLC con un solo processore: la traccia ha la lunghezza minima)
+Violazione: P3 stretta: vale una voce firmata da chi era gia' stato rimosso
+Come leggere: il passo 1 e' la storia iniziale; ogni passo dopo e' una mossa.
+  evento = <<numero, tipo, chi firma, posto1, posto2, utente, bersaglio, [auth, past, ph, chi]>>
+  tipo: CG crea gruppo, Add aggiunge, Rem rimuove, Exp spesa, Pay registra pagamento, Conf conferma, Void annulla pagamento
+  auth = -1 oppure ph = TRUE: cita un hash che non esiste;  chi: h onesto, t ladro, m utente malevolo
+
+--- passo 1 (Initial)
+    << 1, "CG", "a1", "mA", "-", "-", 0, [auth |-> 0, past |-> {}, ph |-> FALSE, chi |-> "h"] >>
+    << 2, "Add", "a1", "mB", "-", "B", 0, [auth |-> 1, past |-> {1}, ph |-> FALSE, chi |-> "h"] >>
+    << 3, "Add", "a1", "mC", "-", "C", 0, [auth |-> 2, past |-> {1, 2}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3>>
+      titolari = [mA |-> "A", mB |-> "B", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 2 (HonestSign)
+    NUOVO EVENTO << 4, "Rem", "a1", "mB", "-", "B", 0, [auth |-> 3, past |-> {1, 2, 3}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3, 4>>
+      titolari = [mA |-> "A", mB |-> "-", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 3 (AdvSign)
+    NUOVO EVENTO << 5, "Exp", "b1", "mB", "mC", "-", 0, [auth |-> 3, past |-> {1, 2, 3}, ph |-> FALSE, chi |-> "m"] >>
+      registro = <<1, 2, 3, 4>>
+      titolari = [mA |-> "A", mB |-> "-", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {5}
+      speseValide = {}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "ok">>
+--- passo 4 (HonestSign)
+    NUOVO EVENTO << 6, "Exp", "c1", "mC", "mB", "-", 0, [auth |-> 3, past |-> {1, 2, 3, 5}, ph |-> FALSE, chi |-> "h"] >>
+      registro = <<1, 2, 3, 4>>
+      titolari = [mA |-> "A", mB |-> "-", mC |-> "C"]
+      inAttesa = {}
+      lacunaRegistro = FALSE
+      autoriLacune = {}
+      inSospeso = {}
+      speseValide = {5, 6}
+      pagamentiContati = {}
+      annullati = {}
+      saldi = [mA |-> 0, mB |-> 0, mC |-> 0]
+      esito = <<"ok", "P3 stretta: vale una voce firmata da chi era gia' stato rimosso">>
