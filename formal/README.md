@@ -12,7 +12,7 @@ In questo documento "§" indica un paragrafo del protocollo, "sezione" una parte
 
 | Proprietà richiesta | Esito | In due parole |
 |---|---|---|
-| Convergenza: due telefoni con gli stessi eventi hanno lo stesso stato, in qualunque ordine | **Tiene** | Nel modello lo stato è per costruzione una funzione dell'insieme di eventi; TLC controlla che quella funzione sia ben definita in ogni stato raggiunto. In più, oltre 41.000 stati del modello sono stati rieseguiti nel simulatore in tre ordini di arrivo diversi: stesso stato, e uguale a quello del modello. |
+| Convergenza: due telefoni con gli stessi eventi hanno lo stesso stato, in qualunque ordine | **Tiene** | Nel modello lo stato è per costruzione una funzione dell'insieme di eventi; TLC controlla che quella funzione sia ben definita in ogni stato raggiunto. In più, oltre 44.000 stati del modello sono stati rieseguiti nel simulatore in tre ordini di arrivo diversi: stesso stato, e uguale a quello del modello. |
 | I conti tornano a zero e nessuno perde soldi per atti firmati da altri | **Tiene**, con due limiti già dichiarati | Un pagamento conta solo con il consenso di chi lo riceve e lo annulla solo una delle due persone coinvolte. Eccezioni trovate, tutte e due dichiarate dal protocollo: il posto mai assegnato (§9.2, §18) e chi blocca il proprio telefono, che ritira anche le proprie conferme (§18). Per le spese vale la regola del protocollo: qualunque membro può scriverle e modificarle. |
 | Un membro rimosso o un telefono bloccato non possono più cambiare i conti | **Tiene** nella forma "da soli non possono"; due eccezioni già dichiarate | Il rilascio per testimone (K3) e il blocco del proprio telefono (§18): il modello le ritrova da solo. |
 | Nessuno può impedire per sempre al proprietario di rimuoverlo | **VIOLATA** in un caso | Chi ha in mano un telefono principale del proprietario, anche già bloccato, con un solo evento ferma per sempre il registro di chi segue le regole del protocollo: difetto nuovo (sezione 1). Con i soli mezzi di un membro non ci si riesce: la regola nuova sulle lacune regge (sezione 2). |
@@ -139,7 +139,28 @@ Il §18 elenca anche la voce "Leave tardivo di chi è già stato rimosso", con q
 
 Gli "eventi" comprendono quelli iniziali (creazione del gruppo e primi ingressi). Gli stati sono quelli distinti visitati da TLC quando la ricerca arriva in fondo; ogni stato è una storia, cioè la sequenza degli eventi firmati fin lì con i blocchi e l'ordine degli hash. Quando c'è una violazione TLC si ferma alla prima: lì è indicata la lunghezza della traccia più corta, verificata con un solo processore; le tracce, così come le stampa `leggi_traccia.py`, sono in `controesempi/`. I tempi sono indicativi, misurati su una macchina con 4 processori.
 
-@@TABELLA@@
+| Configurazione | Che cosa esplora | Eventi (iniziali + liberi) | Controlli | Stati distinti | Tempo | Esito |
+|---|---|---|---|---|---|---|
+| `S1_onesti` | Tutti onesti, quattro telefoni attivi: spese, pagamenti, conferme, annullamenti, uscite; Anna rimuove e riammette Bruno | 8 (3 + 5) | P1 P2 LV P4 P5 | 3.015.000 | 18 min | Nessuna violazione |
+| `S1_onesti.sei_telefoni` | Come sopra con tutti e sei i telefoni e gli Accept | 7 (3 + 4) | P1 P2 LV P4 P5 | 850.006 | 5 min | Nessuna violazione |
+| `S2_membro_malevolo` | Bruno malevolo con due telefoni: fino a 3 atti suoi e 1 blocco di un suo telefono | 6 (3 + 3) | tutti | 526.200 | 3 min | Nessuna violazione |
+| `S2_membro_malevolo.sette` | Come sopra, un telefono di Bruno e fino a 2 atti suoi | 7 (3 + 4) | tutti | 1.640.895 | 10 min | Nessuna violazione |
+| `S2_membro_malevolo.limite_blocco` | Come S2, senza l'esenzione per il blocco del proprio telefono | 6 (3 + 3) | tutti | si ferma subito | pochi secondi | Violazione attesa in 3 mosse: limite dichiarato (sezione 3) |
+| `S2_membro_malevolo.limite_testimone` | Come S2, con la forma stretta di P3 | 6 (3 + 3) | P3s | si ferma subito | pochi secondi | Violazione attesa in 3 mosse: comportamento voluto (sezione 3) |
+| `S3_ladro_membro` | Furto di un telefono di Bruno: fino a 3 atti del ladro; Bruno blocca con la frontiera giusta o con "non accetto nulla" | 6 (3 + 3) | tutti | 145.920 | meno di 1 min | Nessuna violazione |
+| `S3_ladro_membro.sette` | Come sopra, solo pagamenti e fino a 2 atti del ladro | 7 (3 + 4) | tutti | 3.065.368 | 18 min | Nessuna violazione |
+| `S4_ladro_proprietario` | Furto di un telefono principale di Anna: il ladro scrive anche decisioni del registro e cita hash inesistenti | 6 (3 + 3) | tutti | si ferma subito | pochi secondi | **Violazione di P4 in 2 mosse: difetto nuovo (sezione 1)** |
+| `S4_ladro_proprietario.solo_p5` | Come sopra, controllando solo P5 | 6 (3 + 3) | P5 | si ferma subito | pochi secondi | **Violazione di P5 in 2 mosse: stesso difetto** |
+| `S4_ladro_proprietario.correzione` | Come S4, con la correzione proposta | 6 (3 + 3) | tutti | 908.255 | 4 min | Nessuna violazione |
+| `S5_posti_vuoti` | Posto vuoto assegnato prima a Bruno e poi a Carla, tutti e due malevoli; pagamenti tra Anna e il posto | 6 (2 + 4) | tutti | 356.721 | 2 min | Nessuna violazione |
+| `S5_posti_vuoti.sette` | Come sopra, fino a 2 atti malevoli | 7 (2 + 5) | tutti | 2.288.955 | 8 min | Nessuna violazione |
+| `S6_lacune` | Bruno malevolo cita hash inesistenti: regola nuova sulle lacune dei membri | 6 (3 + 3) | tutti | 737.237 | 3 min | Nessuna violazione |
+| `S6_lacune.sette` | Come sopra, fino a 2 atti malevoli | 7 (3 + 4) | tutti | 564.858 | 3 min | Nessuna violazione |
+| `S7_terzo_e_posto_vuoto` | Bruno malevolo, terzo rispetto ai pagamenti tra Anna e un posto vuoto poi assegnato a Carla | 7 (3 + 4) | tutti | 793.958 | 4 min | Nessuna violazione |
+| `S7_terzo_e_posto_vuoto.limite_posto_vuoto` | Come S7, senza l'esenzione per il posto mai assegnato | 7 (3 + 4) | tutti | si ferma subito | pochi secondi | Violazione attesa in 2 mosse: limite dichiarato (sezione 3) |
+| `S8_senza_regola_nuova` | Come S6, con la proprietà scritta senza la regola nuova | 6 (3 + 3) | rimozione senza la regola | si ferma subito | pochi secondi | Violazione attesa in 1 mossa: controprova (sezione 2) |
+
+Nelle dodici configurazioni senza violazioni TLC ha visitato in tutto 14.893.373 stati distinti.
 
 Le sigle delle proprietà sono spiegate nella sezione 6; "tutti" vuol dire P1, P2 (con il controllo `M3`), P3, LV, P4 e P5. In nessuna configurazione sono comparse violazioni diverse da quelle attese.
 
@@ -186,15 +207,15 @@ P4 e P5 sono quindi scritte come "da qui un rimedio esiste", non come proprietà
 
 Un modello può essere sbagliato quanto un programma. Tre controlli incrociati dicono quanto questo è vicino al simulatore e se i suoi controlli funzionano.
 
-**Confronto con il simulatore** (`scenari/conformita.test.ts`). TLC stampa un campione di stati del modello, ognuno con i suoi eventi e lo stato che il modello ne ricava. Ogni stato viene ricostruito nel simulatore con gli stessi `prev`, `auth` e `deps` e con hash veri nello stesso ordine scelto dal modello, valutato con `evaluate.ts` in tre ordini di arrivo e confrontato su tredici aspetti: registro efficace, titolari dei posti, membri attuali, eventi in attesa, eventi scartati, lacuna del registro, autori di lacune, uscite efficaci, voci in sospeso, spese valide, pagamenti contati, annullamenti, saldi. Esito: nessuna differenza su 41.041 stati presi dai sette scenari principali. Nel repository restano i campioni piccoli (`tracce/`, @@CAMPIONI@@ stati), che il test rilegge a ogni esecuzione.
+**Confronto con il simulatore** (`scenari/conformita.test.ts`). TLC stampa un campione di stati del modello, ognuno con i suoi eventi e lo stato che il modello ne ricava. Ogni stato viene ricostruito nel simulatore con gli stessi `prev`, `auth` e `deps` e con hash veri nello stesso ordine scelto dal modello, valutato con `evaluate.ts` in tre ordini di arrivo e confrontato su tredici aspetti: registro efficace, titolari dei posti, membri attuali, eventi in attesa, eventi scartati, lacuna del registro, autori di lacune, uscite efficaci, voci in sospeso, spese valide, pagamenti contati, annullamenti, saldi. Esito: nessuna differenza su 44.530 stati presi dai sette scenari principali, e nemmeno su un secondo campione indipendente di 41.041 stati. Nel repository restano i campioni piccoli (`tracce/`, 1.784 stati), che il test rilegge a ogni esecuzione. I campioni sono estratti a caso: chi rilancia `campiona.sh` ne ottiene altri, in numero simile.
 
 **Controprova** (`controprova.sh`). Si toglie apposta una regola dal modello e si guarda se TLC se ne accorge. Cinque regole tolte, cinque violazioni trovate: pagamento che conta senza conferma, voci di un rimosso non più sospese, voci di un telefono bloccato non più sospese, uscita che chiude tutta la permanenza, annullamento concesso a chi subentra su un posto. La sesta controprova è la configurazione `S8_senza_regola_nuova` della sezione 2.
 
-**Riduzione** (`verifica_riduzione.sh`). Per risparmiare tempo, tra due firme oneste consecutive che non si conoscono il modello esplora un solo ordine. Lo script visita tutti gli stati con e senza questa scorciatoia su quattro casi piccoli e controlla che gli insiemi di stati coincidano. Coincidono.
+**Riduzione** (`verifica_riduzione.sh`). Per risparmiare tempo, tra due firme oneste consecutive che non si conoscono il modello esplora un solo ordine. Lo script visita tutti gli stati con e senza questa scorciatoia su quattro casi piccoli e controlla che gli insiemi di stati coincidano. Coincidono: 3.484, 15.823, 92.368 e 9.638 stati nei quattro casi (contati senza badare al numero d'ordine degli eventi), gli stessi con e senza scorciatoia.
 
 Due cose vanno dette con franchezza. Primo: questi controlli incrociati hanno trovato due errori **nel modello** (non nel protocollo), tutti e due corretti prima della serie di risultati riportata qui: una prima versione della scorciatoia tagliava troppo, e una prima rappresentazione dell'ordine degli hash non copriva tutti gli ordini possibili. Secondo: il confronto con il simulatore riguarda la funzione di stato; il comportamento dei client onesti (che cosa firmano e quando) è preso dal testo del protocollo.
 
-TLC riconosce gli stati già visti con un'impronta a 64 bit: la probabilità che due stati diversi siano stati confusi è, per ogni configurazione, inferiore a una su un milione (@@FP@@).
+TLC riconosce gli stati già visti con un'impronta a 64 bit: c'è quindi una probabilità, molto piccola, che due stati diversi siano stati confusi e che uno dei due non sia stato controllato. La stima più alta stampata da TLC è 1,8·10⁻⁶, meno di due su un milione, in `S3_ladro_membro.sette`; in `S6_lacune` è 9,0·10⁻⁷ e nelle altre è sotto una su dieci milioni. In cinque configurazioni (`S1_onesti`, `S1_onesti.sei_telefoni`, `S5_posti_vuoti`, `S5_posti_vuoti.sette`, `S6_lacune.sette`) la confusione è esclusa del tutto: gli stati generati e quelli distinti sono lo stesso numero, e uno stato confuso con un altro sarebbe stato contato come già visto.
 
 ## 8. Che cosa non è coperto
 
@@ -234,7 +255,7 @@ npx vitest run --config ../formal/scenari/vitest.config.mjs   # confronto con il
 
 Per avere la traccia più corta di una violazione conviene un solo processore: `TLC_WORKERS=1 ./esegui.sh …`. Per ripetere il confronto su decine di migliaia di stati: `./campiona.sh 25 /tmp/tanti`, poi dalla cartella `simulator` lo stesso comando Vitest preceduto da `TRACCE=/tmp/tanti`.
 
-La serie completa richiede circa @@MINUTI@@ su 4 processori. Il limite di memoria per TLC è 6 GB e si cambia con la variabile `TLC_HEAP`.
+La serie completa richiede circa un'ora e venti minuti su 4 processori. Il limite di memoria per TLC è 6 GB e si cambia con la variabile `TLC_HEAP`.
 
 Strumenti usati per i risultati riportati: TLC 2026.12.03 (rev. 5073dc5), OpenJDK 21, Node 22, Vitest 3.2.
 
