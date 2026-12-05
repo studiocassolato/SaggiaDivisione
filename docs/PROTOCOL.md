@@ -693,7 +693,7 @@ Oltre alle storie casuali si mantiene un catalogo permanente: **ogni difetto tro
 | Contatore nel keystore | Da verificare su Android, iOS e browser che non torni indietro con un ripristino; per questo esiste la seconda difesa di I9 |
 | Vice, passaggio di proprietà, più relay permanenti, rotazione delle chiavi, poteri delegati ai dispositivi | Fuori dalla prima versione |
 | Allegati | Previsti nella parte cancellabile; formato e trasporto non definiti |
-| Profilo (nome, foto) | Citato tra i dati cancellabili, ma il tipo di evento non è ancora definito |
+| Profilo (nome, foto) | Citato tra i dati cancellabili, ma il tipo di evento non è ancora definito. Per i canali di pagamento c'è una proposta, non in vigore: [PROPOSTA_CANALI_PAGAMENTO.md](PROPOSTA_CANALI_PAGAMENTO.md) |
 | Chi esce con Leave | Resta nella lista d'accesso del relay finché il proprietario non libera il posto: riceve buste che non può aprire, perché i wrap seguono il registro |
 | Messaggi dopo un Rebind | Chi rientra con un'identità nuova non può più modificare i propri vecchi messaggi (§9.3) |
 | Riepiloghi periodici per storici lunghi | Non progettati |

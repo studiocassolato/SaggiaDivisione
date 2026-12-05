@@ -21,6 +21,7 @@ SaggiaDivisione è un progetto per **dividere le spese con gli amici senza un se
 | Leggere tutte le regole | [Specifica del protocollo](docs/PROTOCOL.md) |
 | Sapere cosa ha trovato il simulatore | [Risultati del simulatore](docs/SIMULATORE_RISULTATI.md) |
 | Capire perché non un normale server con un database | [Pro e contro rispetto a un database centrale](docs/PRO_E_CONTRO.md) |
+| Vedere la proposta sui canali con cui gli altri possono pagarti | [Proposta: canali di pagamento](docs/PROPOSTA_CANALI_PAGAMENTO.md) |
 | Far girare il simulatore | [simulator/](simulator/README.md) |
 
 Le tre guide sono scritte senza gergo e si leggono in quest'ordine. Non serve conoscere la crittografia.
@@ -37,6 +38,7 @@ docs/
   GUIDA_SPESE.md            guida semplice: spese, saldi, pagamenti, conflitti
   SIMULATORE_RISULTATI.md   cosa ha trovato il simulatore, senza gergo
   PRO_E_CONTRO.md           pro e contro rispetto a un'app con database centrale
+  PROPOSTA_CANALI_PAGAMENTO.md  proposta, non in vigore: i canali di pagamento nel profilo
 simulator/
   src/core/                 le regole scritte come programma (TypeScript)
   src/sim/                  il gruppo finto, le partite a caso, le regole d'oro
@@ -55,7 +57,7 @@ reviews/
 
 - **[PROTOCOL.md](docs/PROTOCOL.md)** è la fonte delle regole. Se un altro documento dice una cosa diversa, ha ragione questo.
 - **[REGOLE_CONSOLIDATE.md](docs/REGOLE_CONSOLIDATE.md)** è un elenco di lavoro, una regola per riga: serve a chi deve cercare difetti e a chi scriverà i test. Per ogni gruppo di regole dice se è eseguito dal simulatore o ancora solo su carta.
-- **[reviews/](reviews/)** e **[SIMULATORE_RISULTATI.md](docs/SIMULATORE_RISULTATI.md)** sono la storia del progetto: le revisioni esterne con le decisioni prese, e ciò che il simulatore ha trovato. Gli altri documenti descrivono solo le regole in vigore.
+- **[reviews/](reviews/)** e **[SIMULATORE_RISULTATI.md](docs/SIMULATORE_RISULTATI.md)** sono la storia del progetto: le revisioni esterne con le decisioni prese, e ciò che il simulatore ha trovato. Gli altri documenti descrivono solo le regole in vigore, tranne le proposte, che lo dichiarano in apertura.
 
 ## Le scelte di fondo
 
