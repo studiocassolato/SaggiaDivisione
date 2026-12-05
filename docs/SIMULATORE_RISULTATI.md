@@ -328,3 +328,11 @@ Restano aperte soprattutto le regole da scrivere prima del formato dei byte e de
 - Più quattro problemi bassi (ammissione a gruppo pieno o con il registro incompleto, buste di un millesimo di secondo, una richiesta d'ingresso che spariva, firme in un gruppo creato male) e sette contraddizioni tra i documenti.
 
 I test dell'audit, con il comportamento giusto, sono in `test/verifica-correzioni.test.ts`. Tutti i test: 354, verdi.
+
+**I modelli formali (5 dicembre, mattina).** Un revisore esterno ha scritto due modelli matematici del protocollo e li ha fatti controllare da programmi che provano tutte le mosse possibili. Il primo (TLA+) prova tutte le storie di un gruppo di tre persone: tutto tiene, salvo il caso del telefono rubato della proprietaria che "avvelena" il registro, che avevamo già corretto stanotte (NUOVO-04). Il secondo (Tamarin) guarda chiavi, firme, inviti e buste con un relay che mente, e ha trovato tre cose nuove:
+
+- **Il codice da confrontare a voce** non va legato all'invito, come avevamo pensato: chi attacca potrebbe mandare a Bruno un invito falso scelto apposta e trovare in poche ore un'identità con lo stesso codice. Resta legato solo alla persona, ma più lungo (12 caratteri invece di 8).
+- **Aggiungere un computer "via testo"**: chi attacca poteva far finire il computer nuovo dentro la propria identità. Ora il computer sa prima, da un QR, a chi appartiene, e accetta solo la risposta di quella persona.
+- **Un telefono bloccato** continuava a ricevere tutto il nuovo finché anche un solo telefono del gruppo non sapeva del blocco (basta un relay che glielo nasconda). Ora i blocchi viaggiano dentro ogni busta: chi riceve un evento riceve anche i blocchi che conosceva chi l'ha scritto.
+
+In più il telefono del proprietario ora controlla da sé ogni richiesta d'ingresso (invito vero, per questo gruppo, firmato da un membro attuale) invece di fidarsi del relay. Test in `test/modelli-formali.test.ts`. Tutti i test: 363, verdi.

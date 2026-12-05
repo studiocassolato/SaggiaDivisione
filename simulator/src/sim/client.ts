@@ -4,7 +4,7 @@ import { eventIdOf, groupIdOf, verify } from '../core/crypto.js';
 import { MAX_MEMBERS, evalIdentity, identityKind, shaped, type GroupState } from '../core/evaluate.js';
 import { H, canon } from '../core/hash.js';
 import type { Ev, Hash } from '../core/types.js';
-import { DAY, LIMITS, VirtualRelay, Clock, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
+import { DAY, LIMITS, VirtualRelay, Clock, entryMsg, inviteMsg, listHash, open as openEnv, type AccessList, type Checkpoint, type CheckpointBody, type Envelope, type EntryRequest, type Invite, type Manifest } from './relay.js';
 import type { Device, User } from './world.js';
 
 export class Net {
@@ -201,7 +201,26 @@ export class Phone {
     return [...id.devices.values()].filter((x) => st.currentMembers.includes(x.userId) && id.access(x.deviceId) === 'active').map((x) => x.deviceId).sort();
   }
   private envelope(g: string, e: Ev, wraps: Hash[], days = 90): Envelope {
-    return { groupId: g, sender: this.me, ttl: days * DAY, wraps, event: e, nonce: this.net.nonce() };
+    const env: Envelope = { groupId: g, sender: this.me, ttl: days * DAY, wraps, event: e, nonce: this.net.nonce() };
+    // i blocchi viaggiano con gli eventi: chi riceve li applica prima di valutare e di aiutare altri, così un telefono
+    // a cui il relay ha nascosto un blocco non rispedisce eventi nuovi al telefono bloccato (modello Tamarin N3)
+    const blocks = this.knownBlocks(g);
+    if (blocks.length) env.blocks = blocks;
+    return env;
+  }
+  /** i BlockDevice che conosco per i telefoni del proprietario e dei membri attuali, secondo il mio registro */
+  private knownBlocks(g: string): Ev[] {
+    const st = this.st(g);
+    if (!st.exists) return [];
+    const users = new Set<string>([...st.currentMembers, ...(st.owner ? [st.owner] : [])]);
+    return [...users].flatMap((u) => chainOf(this.d.store, u)).filter((e) => identityKind(e) === 'BlockDevice').sort((a, b) => (a.id < b.id ? -1 : 1));
+  }
+  /** apre una busta: prima i blocchi che porta con sé, poi l'evento */
+  private openOne(env: Envelope) {
+    const ev = openEnv(env, this.me);
+    if (!ev) return;
+    for (const b of Array.isArray(env.blocks) ? env.blocks : []) if (shaped(b) && b.h.family === 'identity' && identityKind(b) === 'BlockDevice') this.incoming(b);
+    this.incoming(ev);
   }
   /** eventi che questo telefono deve far arrivare agli altri: quelli firmati da lui, e quelli firmati qui con le 24 parole */
   private outbox(g: string): Ev[] {
@@ -272,7 +291,7 @@ export class Phone {
       const s = this.sess(r);
       if (!s.ok(g)) {
         // fuori dalla lista posso ancora svuotare la mia casella: se sono stato rimosso, lì c'è l'avviso
-        for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
+        for (const env of r.takeMailbox(s)) this.openOne(env);
         const st = this.st(g);
         if (st.exists && !st.currentMembers.includes(this.user.userId)) this.alert('sei stato rimosso da questo gruppo: resta consultabile, ma non ricevi più nulla');
         // due telefoni sullo stesso posto (I5): sono "in eccesso" tutti e due, va bloccato uno (red team RTC-36)
@@ -285,11 +304,10 @@ export class Phone {
       // relay tornato indietro o nuova epoch: le mie buste di prima potrebbero non esserci più, le ripubblico (RTC-35)
       if (res.ok && res.reset) { this.resets++; this.cursors.delete(ck); for (const k of [...this.posted.keys()]) if (k.startsWith(r.id + '|')) this.posted.delete(k); res = r.read(s, g); } // rileggo da zero: i doppioni si riconoscono dall'eventId
       if (res.ok) for (const it of res.items) {
-        const ev = openEnv(it.env, this.me);
-        if (ev) this.incoming(ev);
+        this.openOne(it.env);
         this.cursors.set(ck, { epoch: res.epoch, offset: it.offset, hash: it.hash });
       }
-      for (const env of r.takeMailbox(s)) { const ev = openEnv(env, this.me); if (ev) this.incoming(ev); }
+      for (const env of r.takeMailbox(s)) this.openOne(env);
       const seen = this.cps.get(g) ?? new Map<Hash, Checkpoint>();
       compared = true; // accesso concesso: i miei riepiloghi su questo relay li vedo (anche se non ce n'è nessuno)
       for (const c of r.checkpoints(s, g)) {
@@ -594,7 +612,7 @@ export class Phone {
   }
   /** codice breve da confrontare a voce: 40 bit (10 cifre esadecimali). Con 24 bit chi vede la richiesta della vittima
    *  potrebbe fabbricarsi in pochi secondi un'identità con lo stesso codice (red team R-18.3) */
-  static codeOf(userId: string) { return H('code', userId).slice(0, 10); }
+  static codeOf(userId: string) { return H('code', userId).slice(0, 15); }
   get code() { return Phone.codeOf(this.user.userId); }
   requestEntry(inv: Invite): { ok: boolean; why?: string; perRelay?: Record<string, string> } {
     this.hints.set(inv.groupId, [...new Set([...(this.hints.get(inv.groupId) ?? []), ...inv.relays])]);
@@ -606,19 +624,35 @@ export class Phone {
       const r = this.net.get(id);
       if (!r) continue;
       const nonce = r.challenge();
-      const res = r.requestEntry(inv, this.me, chain, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) });
+      const res = r.requestEntry(inv, this.me, chain, { nonce, sig: this.d.signRaw(H('challenge', r.id, nonce)) }, this.d.signRaw(entryMsg(inv, this.user.userId, this.me)));
       perRelay[id] = res.ok ? 'ok' : res.why;
       if (res.ok) ok = true; else why = res.why;
     }
     return ok ? { ok: true, perRelay } : { ok: false, why, perRelay };
   }
-  pendingRequests(g: string): (EntryRequest & { code: string })[] { return this.relaysOf(g).flatMap((r) => r.requests(this.sess(r), g)).map((q) => ({ ...q, code: Phone.codeOf(q.userId) })); }
+  /** solo le richieste che il MIO telefono riesce a verificare: invito di un dispositivo attivo di un membro attuale secondo
+   *  il mio registro, per questo gruppo, non scaduto, e richiesta firmata da un dispositivo di chi chiede (RTC-20) */
+  pendingRequests(g: string): (EntryRequest & { code: string })[] {
+    return this.ownRelays(g).flatMap((r) => r.requests(this.sess(r), g).filter((q) => this.requestValid(g, r, q))).map((q) => ({ ...q, code: Phone.codeOf(q.userId) }));
+  }
+  private requestValid(g: string, r: VirtualRelay, q: EntryRequest): boolean {
+    const st = this.st(g), id = this.ident(), inv = q.invite;
+    if (!st.exists || !inv || !q.sig || inv.groupId !== g || inv.id !== q.inviteId) return false;
+    const dv = id.devices.get(inv.signer);
+    if (!dv || id.access(inv.signer) !== 'active' || !st.currentMembers.includes(dv.userId) || !verify(dv.signPub, inviteMsg(inv), inv.sig)) return false;
+    if (inv.expiresAt + LIMITS.clockSkew <= this.now() || inv.expiresAt > this.now() + LIMITS.inviteMaxDays * DAY + LIMITS.clockSkew) return false;
+    // la chiave del dispositivo di chi chiede si ricava dalla sua catena d'identità, che si verifica da sola
+    const theirs = evalIdentity([...chainOf(this.d.store, q.userId), ...r.readIdentity(this.sess(r), q.userId)]);
+    const nd = theirs.devices.get(q.deviceId);
+    return !!nd && nd.userId === q.userId && verify(nd.signPub, entryMsg(inv, q.userId, q.deviceId), q.sig);
+  }
   /** il proprietario ammette: legge dal relay la catena d'identità di chi chiede, firma l'AddMember e pubblica la nuova lista */
   admit(g: string, req: EntryRequest, memberId: string): { ok: boolean; why?: string } {
     const st0 = this.st(g);
     // con anelli del registro in attesa non si firma un ingresso (C3, E6); a gruppo pieno l'ingresso non avrebbe effetto (C10)
     if (!st0.exists || st0.registryGaps.length) return { ok: false, why: 'registro con lacune: prima va completato' };
     if ([...st0.seats.values()].filter((x) => x.holder).length >= MAX_MEMBERS) return { ok: false, why: 'gruppo pieno' };
+    if (!this.ownRelays(g).some((r) => this.requestValid(g, r, req))) return { ok: false, why: 'richiesta non verificabile: invito o firma non validi' };
     for (const r of this.relaysOf(g)) for (const e of r.readIdentity(this.sess(r), req.userId)) this.d.add(e);
     this.signed(g, () => this.d.addMember(g, memberId, { userId: req.userId } as User));
     if (!this.st(g).currentMembers.includes(req.userId)) return { ok: false, why: 'ingresso senza effetto' };

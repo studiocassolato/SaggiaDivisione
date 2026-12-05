@@ -11,7 +11,7 @@ Serve Node 22 o più recente.
 ```
 cd simulator
 npm install
-npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa due minuti, 354 test)
+npm test          # scenari fissi + 300 partite a caso per tipo + 40 partite sulla rete (circa due minuti, 363 test)
 npm run fuzz      # 20.000 partite a caso per tipo, più 20.000 con eventi malformati (circa 20 minuti)
 npm run fuzz:rete # 2.000 partite sulla rete: membri che cambiano, due relay, relay che si comporta male (circa un'ora e dieci nel cloud). NO_SHRINK=1 per fermarsi subito al primo errore senza ridurlo
                   # per rigiocare una partita fallita: FUZZ_SEED e FUZZ_PATH con i valori stampati (es. FUZZ_PATH=148 TRASPORTO_RUNS=2000 NO_SHRINK=1)
@@ -52,6 +52,7 @@ Per ripetere una partita precisa: `FUZZ_SEED=<numero> npm test`. Per rivedere il
 | `test/review-post-pr10.test.ts` | Le due review esterne della sera del 4 dicembre (RTC-xx, P-xx), un test per rilievo |
 | `test/audit-telefono.test.ts` | Audit del telefono, del processo che firma e del riporto (TEL-01…TEL-07), un test per rilievo |
 | `test/verifica-correzioni.test.ts` | Audit di verifica delle correzioni (NUOVO-01…NUOVO-10), un test per rilievo |
+| `test/modelli-formali.test.ts` | Risultati dei modelli TLA+ e Tamarin (rami `formal/`) rifatti nel simulatore |
 | `test/piccole.ts`, `test/piccole-*.test.ts` | Le corse delle storie piccole, un file per tema (così sul PC girano in parallelo). Di norma fino a 2 mosse; `PICCOLE_EVENTI` per di più |
 | `test/rete.ts` | Il gruppo standard messo in rete: tutti entrano con un invito, niente copie "magiche" tra telefoni |
 

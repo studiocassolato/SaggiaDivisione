@@ -37,9 +37,10 @@ export interface Envelope {
   expiresAt?: number; // la mette il relay, con il suo orologio, quando accetta la busta
   wraps: Hash[]; // dispositivi che possono aprirla (nel protocollo vero: chiavi sigillate, senza nomi)
   event: Ev; // "cifrato": lo legge solo chi sta in wraps (vedi open())
+  blocks?: Ev[]; // "cifrati" con l'evento: i BlockDevice che il mittente conosce per i telefoni dei membri (S3)
   nonce: string;
 }
-export const envHash = (e: Envelope) => H('env', canon({ g: e.groupId, s: e.sender, x: e.ttl, w: e.wraps, e: e.event.id, er: e.event.erasable !== undefined, n: e.nonce }));
+export const envHash = (e: Envelope) => H('env', canon({ g: e.groupId, s: e.sender, x: e.ttl, w: e.wraps, e: e.event.id, er: e.event.erasable !== undefined, b: (e.blocks ?? []).map((x) => x.id), n: e.nonce }));
 /** Aprire una busta: riesce solo a un dispositivo per cui esiste un wrap. */
 export const open = (env: Envelope, deviceId: Hash): Ev | null => (env.wraps.includes(deviceId) ? env.event : null);
 
@@ -57,7 +58,10 @@ export type CheckpointIn = Omit<Checkpoint, 'at' | 'expiresAt'> & { at?: number;
 
 export interface Invite { groupId: string; relays: string[]; controlHead: Hash; id: string; expiresAt: number; signer: Hash; sig: string }
 export const inviteMsg = (i: Invite) => H('invite', canon({ ...i, sig: undefined }));
-export interface EntryRequest { groupId: string; inviteId: string; inviter: string; userId: string; deviceId: Hash; expiresAt: number }
+/** richiesta d'ingresso: porta l'invito ed è firmata dal dispositivo di chi entra, così il telefono del proprietario la
+ *  verifica da sé e non si fida del relay (red team RTC-20, modello Tamarin 2) */
+export interface EntryRequest { groupId: string; inviteId: string; inviter: string; userId: string; deviceId: Hash; expiresAt: number; invite?: Invite; sig?: string }
+export const entryMsg = (inv: Invite, userId: string, deviceId: Hash) => H('ingresso', inviteMsg(inv), userId, deviceId);
 
 export interface Manifest { user: string; device: Hash; counter: number; groups: { groupId: string; relays: string[] }[]; recipients: string[]; writtenAt: number }
 
@@ -394,7 +398,7 @@ export class VirtualRelay {
     // stesse verifiche di S2: almeno 7 giorni, al massimo 90 (verifica NUOVO-09)
     if (typeof env.ttl !== 'number' || !(env.ttl >= LIMITS.envelopeMinDays * DAY && env.ttl <= LIMITS.envelopeMaxDays * DAY)) return no('scadenza fuori dai limiti');
     if (env.wraps.length > LIMITS.wraps) return no('troppi wrap');
-    const bytes = canon(env.event).length;
+    const bytes = canon(env.event).length + canon(env.blocks ?? []).length;
     const k = `${me}|${target}`;
     if ((this.s.mailboxUsed.get(k) ?? 0) + bytes > LIMITS.mailboxBytes) return no('quota della casella esaurita');
     this.s.mailboxUsed.set(k, (this.s.mailboxUsed.get(k) ?? 0) + bytes);
@@ -421,7 +425,7 @@ export class VirtualRelay {
    * Sala d'attesa. Il nuovo arrivato porta l'invito, la propria catena d'identità e la prova di avere la chiave del
    * dispositivo (firma una challenge di questo relay). Il codice breve NON lo dichiara lui: lo ricava il client del proprietario dallo userId.
    */
-  requestEntry(inv: Invite, deviceId: Hash, chain: Ev[], proof: { nonce: string; sig: string }): Ok | Refusal {
+  requestEntry(inv: Invite, deviceId: Hash, chain: Ev[], proof: { nonce: string; sig: string }, reqSig?: string): Ok | Refusal {
     this.expire();
     // l'invito resta una data scritta dal telefono di chi invita (passa di mano in mano): qui si tollera un orologio un
     // po' avanti o indietro, così un invito di 7 giorni non viene rifiutato per un millisecondo (red team RTC-06)
@@ -450,10 +454,10 @@ export class VirtualRelay {
     if (!nd || nd.userId !== s0.userId) return undo('il dispositivo non appartiene a quella identità');
     if (!verify(nd.signPub, H('challenge', this.id, proof.nonce), proof.sig) || !this.spend(proof.nonce)) return undo('manca la prova di possesso della chiave del dispositivo');
     if (![...this.s.lists.values()].some((x) => x.users.includes(s0.userId))) this.s.waitingChains.set(s0.userId, Math.max(inv.expiresAt, this.s.waitingChains.get(s0.userId) ?? 0));
-    if (again) { again.deviceId = deviceId; return { ok: true }; }
+    if (again) { again.deviceId = deviceId; again.invite = inv; again.sig = reqSig; return { ok: true }; }
     // la richiesta scade con il suo invito, con la stessa tolleranza sull'orologio: accettata nei 5 minuti di tolleranza, non
     // deve sparire prima che il proprietario la veda (verifica NUOVO-09)
-    this.s.requests.push({ groupId: inv.groupId, inviteId: inv.id, inviter: d.userId, userId: s0.userId, deviceId, expiresAt: inv.expiresAt + LIMITS.clockSkew });
+    this.s.requests.push({ groupId: inv.groupId, inviteId: inv.id, inviter: d.userId, userId: s0.userId, deviceId, expiresAt: inv.expiresAt + LIMITS.clockSkew, invite: inv, sig: reqSig });
     return { ok: true };
   }
   requests(session: Session, g: string): EntryRequest[] { this.expire(); return this.sok(session, g) ? this.s.requests.filter((r) => r.groupId === g) : []; }
