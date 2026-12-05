@@ -1,0 +1,225 @@
+/*
+ * SaggiaDivisione - modello formale 3 di 4
+ * Buste cifrate per i telefoni (S3), ex membri e telefoni bloccati (S7, E7, I-blocchi)
+ *
+ * Regole di riferimento: docs/PROTOCOL.md al commit 59e2f8a.
+ *   S3  ogni busta porta la chiave di lettura sigillata per ciascun telefono attivo di ciascun
+ *       membro attuale, secondo il registro di CHI SPEDISCE. Non ci sono chiavi di gruppo.
+ *   S7  chi ha lo storico lo rispedisce, in buste nuove, ai telefoni che secondo il PROPRIO
+ *       registro sono telefoni attivi di membri attuali.
+ *   E7  un evento si valuta solo quando si possiede tutto il suo passato; "auth" cita la testa del
+ *       registro nota all'autore, quindi anche le rimozioni che l'autore conosceva.
+ *   Gli eventi del gruppo NON citano gli eventi d'identita' (AddDevice, BlockDevice).
+ *
+ * Che cosa si guarda qui: A QUALI telefoni arriva la chiave per leggere un evento. La busta e'
+ * ridotta all'essenziale: il contenuto cifrato per la chiave pubblica di un telefono (nel
+ * protocollo: chiave casuale + crypto_box_seal; il risultato e' lo stesso).
+ *
+ * Che cosa NON si guarda qui: le firme. AddMember, RemoveMember, AddDevice e BlockDevice sono
+ * trattati come autentici (lo garantiscono le firme, modello 1): un telefono viene a sapere di
+ * una decisione solo se e' stata presa davvero. Chi attacca pero' controlla la rete e il relay,
+ * quindi decide SE e QUANDO ogni telefono viene a saperla: puo' tenere un telefono all'oscuro
+ * di una rimozione o di un blocco per tutto il tempo che vuole.
+ *
+ * Chi attacca, inoltre, puo' avere le chiavi di qualunque telefono (regola Chiavi_In_Mano): e'
+ * il telefono rubato, oppure il telefono di un ex membro che conserva le sue vecchie chiavi.
+ *
+ * Varianti (opzione -D):
+ *   (nessuna)                 le regole come sono scritte, con S7 letto come fa il simulatore:
+ *                             si rispediscono solo eventi gia' valutati
+ *   AIUTO_ANCHE_IN_ATTESA     chi aiuta rispedisce anche eventi che possiede ma non ha ancora
+ *                             valutato (S7 non lo esclude in modo esplicito)
+ *   BLOCCHI_CON_GLI_EVENTI    rimedio proposto: i blocchi noti all'autore viaggiano con l'evento
+ *                             (citati o allegati), e chi lo valuta li applica prima
+ */
+theory SD_Buste
+begin
+
+builtins: asymmetric-encryption
+
+/* ------------------------------------------------------------------ persone, telefoni, gruppo */
+
+rule Persona:
+  [ Fr(~u) ]
+  --[ NuovaPersona(~u) ]->
+  [ !Persona(~u), Out(~u) ]
+
+// AddDevice: la radice della persona autorizza un telefono (chiave di cifratura ~e).
+rule Telefono:
+  [ !Persona(~u), Fr(~e) ]
+  --[ AddDevice(~u, pk(~e)) ]->
+  [ !Tel(~u, ~e), !AddDeviceEmesso(~u, pk(~e)), Out(pk(~e)) ]
+
+// BlockDevice: la radice della persona blocca un suo telefono.
+rule Blocca:
+  [ !AddDeviceEmesso(~u, pke) ]
+  --[ BlockDevice(~u, pke) ]->
+  [ !BlockEmesso(~u, pke) ]
+
+// Le chiavi di un telefono finiscono in mano a chi attacca: telefono rubato, oppure telefono di
+// un (ex) membro che attacca.
+rule Chiavi_In_Mano:
+  [ !Tel(~u, ~e) ]
+  --[ InMano(pk(~e)) ]->
+  [ Out(~e) ]
+
+rule Crea_Gruppo:
+  [ !Persona(~uo), Fr(~g) ]
+  --[ GruppoCreato(~g, ~uo), AddMember(~g, ~uo) ]->
+  [ !Gruppo(~g), !AddMemberEmesso(~g, ~uo), Out(~g) ]
+
+// AddMember e RemoveMember: decisioni del proprietario, anelli del registro.
+rule Ammette:
+  [ !Gruppo(~g), !Persona(~x) ]
+  --[ AddMember(~g, ~x) ]->
+  [ !AddMemberEmesso(~g, ~x) ]
+
+rule Rimuove:
+  [ !AddMemberEmesso(~g, ~x) ]
+  --[ RemoveMember(~g, ~x) ]->
+  [ !RemoveEmesso(~g, ~x) ]
+
+/* ------------------------------------------------------------------ che cosa sa ogni telefono */
+
+// Ogni telefono ha il proprio registro e la propria vista delle identita'. Viene a sapere di una
+// decisione solo quando la rete (cioe' chi attacca) gliela consegna.
+rule Impara_Membro:
+  [ !Tel(~u, ~e), !AddMemberEmesso(~g, ~x) ]
+  --[ SaMembro(pk(~e), ~g, ~x) ]->
+  [ !NelMioRegistro(~e, ~g, ~x) ]
+
+rule Impara_Rimozione:
+  [ !Tel(~u, ~e), !RemoveEmesso(~g, ~x) ]
+  --[ SaRimosso(pk(~e), ~g, ~x) ]->
+  [ ]
+
+rule Impara_Telefono:
+  [ !Tel(~u, ~e), !AddDeviceEmesso(~x, pke) ]
+  --[ SaTelefono(pk(~e), ~x, pke) ]->
+  [ !TelefonoNoto(~e, ~x, pke) ]
+
+rule Impara_Blocco:
+  [ !Tel(~u, ~e), !BlockEmesso(~x, pke) ]
+  --[ SaBlocco(pk(~e), pke) ]->
+  [ ]
+
+// "Membro attuale" e "telefono attivo" secondo il proprio registro: non ho (ancora) visto la
+// rimozione, non ho (ancora) visto il blocco.
+restriction membro_attuale_secondo_me:
+  "All d g x #i. CredeMembro(d, g, x)@i ==> not (Ex #j. SaRimosso(d, g, x)@j & j < i)"
+
+restriction telefono_attivo_secondo_me:
+  "All d pke #i. CredeAttivo(d, pke)@i ==> not (Ex #j. SaBlocco(d, pke)@j & j < i)"
+
+/* ------------------------------------------------------------------ scrivere, imbustare, aprire */
+
+// Un telefono di un membro scrive un evento (una spesa, un pagamento): ~m e' il contenuto.
+rule Scrive:
+  [ !Tel(~u, ~e), !NelMioRegistro(~e, ~g, ~u), Fr(~m) ]
+  --[ Scritto(pk(~e), ~g, ~m) ]->
+  [ !Ha(~e, ~g, ~m), !Evento(~g, ~m) ]
+
+// S3 e S7 insieme: un telefono che ha un evento (perche' l'ha scritto o perche' l'ha ricevuto e
+// valutato) lo cifra per un telefono che, secondo il PROPRIO registro, e' un telefono attivo di
+// un membro attuale. Vale per il primo invio e per ogni invio dello storico.
+rule Imbusta:
+  [ !Ha(~e, ~g, ~m), !NelMioRegistro(~e, ~g, ~x), !TelefonoNoto(~e, ~x, pke) ]
+  --[ Imbustato(pk(~e), ~g, ~m, ~x, pke)
+    , CredeMembro(pk(~e), ~g, ~x), CredeAttivo(pk(~e), pke) ]->
+  [ Out(aenc(<'busta', ~g, ~m>, pke)) ]
+
+// Un telefono apre una busta cifrata per lui: ora possiede l'evento (in attesa). Il fatto
+// !Evento sta per la firma dell'autore: il telefono tiene solo eventi scritti davvero.
+rule Apre:
+  [ !Tel(~u, ~e), !Evento(~g, ~m), In(aenc(<'busta', ~g, ~m>, pk(~e))) ]
+  --[ Aperto(pk(~e), ~g, ~m) ]->
+  [ !Posseduto(~e, ~g, ~m) ]
+
+// E7: l'evento passa da "in attesa" a "valutato".
+rule Valuta:
+  [ !Posseduto(~e, ~g, ~m) ]
+  --[ Valutato(pk(~e), ~g, ~m) ]->
+  [ !Ha(~e, ~g, ~m) ]
+
+// E7 + auth: per valutare un evento bisogna possedere il suo passato. L'evento cita la testa
+// del registro nota all'autore: se l'autore conosceva una rimozione, chi valuta l'evento la
+// conosce anche lui.
+restriction E7_il_passato_comprende_le_rimozioni_note_all_autore:
+  "All a h g m x #i #j #k.
+      Scritto(a, g, m)@i & SaRimosso(a, g, x)@j & j < i & Valutato(h, g, m)@k
+    ==> (Ex #l. SaRimosso(h, g, x)@l & l < k)"
+
+// Variante: chi aiuta rispedisce anche gli eventi che possiede ma non ha ancora valutato.
+#ifdef AIUTO_ANCHE_IN_ATTESA
+rule Imbusta_Evento_In_Attesa:
+  [ !Posseduto(~e, ~g, ~m), !NelMioRegistro(~e, ~g, ~x), !TelefonoNoto(~e, ~x, pke) ]
+  --[ Imbustato(pk(~e), ~g, ~m, ~x, pke)
+    , CredeMembro(pk(~e), ~g, ~x), CredeAttivo(pk(~e), pke) ]->
+  [ Out(aenc(<'busta', ~g, ~m>, pke)) ]
+#endif
+
+// Rimedio proposto: i blocchi che l'autore conosceva viaggiano con l'evento, e chi lo valuta li
+// applica prima. E' la stessa regola che gia' vale per le rimozioni.
+#ifdef BLOCCHI_CON_GLI_EVENTI
+restriction i_blocchi_noti_all_autore_viaggiano_con_l_evento:
+  "All a h g m pke #i #j #k.
+      Scritto(a, g, m)@i & SaBlocco(a, pke)@j & j < i & Valutato(h, g, m)@k
+    ==> (Ex #l. SaBlocco(h, pke)@l & l < k)"
+#endif
+
+/* ------------------------------------------------------------------ il modello non e' vuoto */
+
+// Un evento scritto da un telefono viene letto e valutato dal telefono di un'altra persona,
+// senza che nessuna chiave sia in mano a chi attacca.
+lemma una_busta_arriva_e_si_legge: exists-trace
+  "Ex a h g m #i #k. Scritto(a, g, m)@i & Valutato(h, g, m)@k & not (a = h)
+      & not (Ex p #r. InMano(p)@r)"
+
+// Anche dopo una rimozione e dopo un blocco il gruppo continua a funzionare: chi li conosce
+// scrive, un altro telefono legge, e poi fa da aiuto rispedendo l'evento a un terzo.
+lemma si_scrive_anche_dopo_una_rimozione: exists-trace
+  "Ex a h g m x #j #i #k. SaRimosso(a, g, x)@j & Scritto(a, g, m)@i & j < i
+      & Valutato(h, g, m)@k & not (a = h)"
+
+lemma si_scrive_anche_dopo_un_blocco: exists-trace
+  "Ex a h g m pke #j #i #k. SaBlocco(a, pke)@j & Scritto(a, g, m)@i & j < i
+      & Valutato(h, g, m)@k & not (a = h)"
+
+lemma lo_storico_si_rispedisce: exists-trace
+  "Ex a h g m x pke #i #w. Scritto(a, g, m)@i & Imbustato(h, g, m, x, pke)@w & not (a = h)"
+
+/* ------------------------------------------------------------------ proprieta' */
+
+// B0. Le buste vanno solo a telefoni autorizzati dalla radice di una persona ammessa nel gruppo.
+lemma buste_solo_a_telefoni_di_membri:
+  "All d g m x pke #w. Imbustato(d, g, m, x, pke)@w ==>
+      (Ex #a. AddMember(g, x)@a & a < w) & (Ex #b. AddDevice(x, pke)@b & b < w)"
+
+// B1. Il contenuto di un evento esce solo se qualcuno lo ha imbustato per un telefono le cui
+//     chiavi sono in mano a chi attacca. (Rete e relay da soli non leggono nulla.)
+lemma il_contenuto_esce_solo_da_una_busta_per_un_telefono_in_mano_a_chi_attacca [reuse]:
+  "All a g m #i #k. Scritto(a, g, m)@i & K(m)@k ==>
+      (Ex d x pke #w #r. Imbustato(d, g, m, x, pke)@w & InMano(pke)@r)"
+
+// B2. Ex membro. Se l'autore conosceva la rimozione di x quando ha scritto l'evento, nessuno
+//     imbusta mai quell'evento per un telefono di x...
+lemma nessuna_busta_nuova_per_un_ex_membro:
+  "All a g m x #i #j. Scritto(a, g, m)@i & SaRimosso(a, g, x)@j & j < i
+    ==> not (Ex d pke #w. Imbustato(d, g, m, x, pke)@w)"
+
+//     ...quindi se il contenuto esce, e' passato dal telefono di QUALCUN ALTRO: le vecchie chiavi
+//     dell'ex membro non bastano.
+lemma un_ex_membro_non_legge_le_buste_nuove:
+  "All a g m x #i #j #k. Scritto(a, g, m)@i & SaRimosso(a, g, x)@j & j < i & K(m)@k
+    ==> (Ex d y pke #w #r. Imbustato(d, g, m, y, pke)@w & InMano(pke)@r & not (y = x))"
+
+// B3. Telefono bloccato. Le stesse due proprieta', per un telefono che l'autore sapeva bloccato.
+lemma nessuna_busta_nuova_per_un_telefono_bloccato:
+  "All a g m pke #i #j. Scritto(a, g, m)@i & SaBlocco(a, pke)@j & j < i
+    ==> not (Ex d x #w. Imbustato(d, g, m, x, pke)@w)"
+
+lemma un_telefono_bloccato_non_legge_le_buste_nuove:
+  "All a g m pke #i #j #k. Scritto(a, g, m)@i & SaBlocco(a, pke)@j & j < i & K(m)@k
+    ==> (Ex d y altro #w #r. Imbustato(d, g, m, y, altro)@w & InMano(altro)@r & not (altro = pke))"
+
+end
